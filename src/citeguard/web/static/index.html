@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CiteGuard · 参考文献核查与排版</title>
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/app.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+ <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+ <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/></symbol>
+ <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+ <symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v12h1"/></symbol>
+ <symbol id="check" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 6 9 11 9-5 9-11V6zM8 12l3 3 5-6"/></symbol>
+</svg>
+<header><div class="wrap spread">
+ <div class="brand"><span><svg><use href="#check"/></svg></span>CiteGuard</div>
+ <div class="row"><span class="local">本地运行</span><button class="ghost" id="help"><svg><use href="#book"/></svg>使用说明</button></div>
+</div></header>
+<main class="wrap">
+ <div class="hero">
+ <div><h1>参考文献核查与排版</h1><p>核对文献信息，找出可疑引用，按写作要求统一格式。</p></div>
+ <svg class="art" viewBox="0 0 246 100" aria-hidden="true">
+ <path d="M14 81H234" stroke="#b8ccc9"/>
+ <g transform="translate(49 13) rotate(-10 50 38)" stroke="#305c5b" stroke-width="1.6"><rect width="71" height="65" rx="5" fill="#d2eae3"/><path d="M12 22h34m-34 8h41m-41 8h41m-41 8h28"/></g>
+ <g transform="translate(91 4) rotate(7 42 43)" stroke="#305c5b" stroke-width="1.6"><rect width="79" height="80" rx="5" fill="#fff"/><path d="M14 33h48m-48 9h48m-48 9h48m-48 9h29"/><path d="M14 15h6v6h-6zm12 0h6v6h-6z" fill="#12836d"/></g>
+ <g stroke="#1c4545" stroke-width="3"><path d="m178 59 23 24" stroke-width="7"/><circle cx="162" cy="44" r="23" fill="#b9e8db"/><path d="m151 44 7 7 14-15"/><path d="m190 21 7-9m-1 17 11-3M34 35l-7-4" stroke-width="2"/></g>
+ </svg>
+ </div>
+ <div class="grid">
+ <section id="inputPanel">
+  <div class="spread"><h2><svg><use href="#book"/></svg>文献输入</h2>
+    <div class="row"><button id="sample" class="ghost">载入示例</button><button id="clear" class="ghost">清空</button></div>
+  </div>
+  <button id="drop"><svg><use href="#upload"/></svg><strong>选择文件</strong> 或拖入 .bib / .txt</button>
+  <input type="file" id="file" accept=".bib,.txt" hidden>
+  <div class="editor">
+    <textarea id="input" spellcheck="false" aria-label="参考文献内容" placeholder="在此粘贴 Word 参考文献、BibTeX 或 DOI 列表&#10;纯文本每条一行，也支持带编号的换行文献。"></textarea>
+    <div class="spread"><small id="count" aria-live="polite">等待输入</small><small id="shortcut">Ctrl + Enter 核查</small></div>
+  </div>
+  <div id="parseError" role="alert" hidden></div>
+  <div class="spread controls"><details><summary>核查设置</summary>
+   <div class="options"><label><input type="checkbox" checked id="cache">使用 7 天本地缓存</label>
+    <label>并发数 <input type="number" id="threads" value="5" min="1" max="12"></label>
+    <label>联系邮箱（可选）<input type="email" id="email" placeholder="提供给 Crossref 和 OpenAlex"></label>
+   </div>
+  </details>
+  <button class="primary" id="verify" disabled><svg><use href="#check"/></svg>联网核查并排版</button>
+  <button id="cancel" hidden>取消核查</button></div>
+  <div id="progressBox" hidden><progress></progress> <span id="progressText"></span></div>
+  <small>仅联网核查会向学术数据库发送标题、DOI 或 arXiv 编号。</small>
+ </section>
+ <section id="output">
+  <div class="spread"><h2><svg><use href="#copyIcon"/></svg>排版与导出</h2><span class="tag" id="mode">本地排版</span></div>
+  <div id="tabs" class="tabs"><button aria-pressed="true" data-type="rich">Word</button><button data-type="bibtex">BibTeX</button><button data-type="latex">LaTeX</button><button data-type="text">纯文本</button></div>
+  <div id="formatRow" class="row">
+   <label id="styleBox">样式 <select id="style"><option value="gbt7714">GB/T 7714-2015</option><option value="apa">APA 7</option><option value="ieee">IEEE</option></select></label>
+   <label id="sizeBox">字号 <select id="size"><option value="8">8 pt</option><option value="9">小五 · 9 pt</option><option value="10">10 pt</option><option value="10.5">五号 · 10.5 pt</option><option value="11">11 pt</option><option value="12" selected>小四 · 12 pt</option><option value="14">四号 · 14 pt</option><option value="15">小三 · 15 pt</option><option value="16">三号 · 16 pt</option></select></label>
+   <label hidden id="keyBox"><input type="checkbox" id="normalize">统一引用键</label>
+  </div>
+  <details id="custom" open>
+    <summary>自定义排版 <span id="customState"></span></summary>
+    <div class="scopeLine">
+      <label>应用范围<select id="scope" aria-label="应用范围"><option value="0">全部文献</option></select></label>
+      <button class="ghost" id="resetFields">恢复样式默认</button>
+    </div>
+    <div id="fieldGrid" role="group" aria-label="选择文献显示字段"></div>
+    <div class="spread fieldFooter">
+      <small id="fieldNote"></small>
+      <button class="ghost" id="clearExceptions" hidden>清除单条设置</button>
+    </div>
+    <div class="spread fieldFooter">
+      <label>DOI 格式<select id="doiFormat"><option value="auto">跟随样式</option><option value="url">链接</option><option value="label">DOI 前缀</option></select></label>
+      <button id="saveLayout">记住全局设置</button>
+    </div>
+  </details>
+  <details id="typography">
+    <summary>编号、字体与段落</summary>
+    <div class="layoutGrid">
+      <label id="numberBox">编号格式
+        <select id="numbering">
+          <option value="auto">跟随样式</option><option value="brackets">[1]　方括号</option>
+          <option value="parentheses">(1)　圆括号</option><option value="dot">1.　数字</option><option value="none">无编号</option>
+        </select>
+      </label>
+      <label id="startBox">起始编号<input id="start" type="number" value="1" min="1" max="9999" required></label>
+      <label id="venueBox">刊名与论文集名
+        <select id="venueStyle"><option value="auto">跟随样式</option><option value="italic">斜体</option><option value="normal">正体</option></select>
+      </label>
+    </div>
+    <div class="layoutGrid" id="wordSettings">
+      <label>西文字体<select id="latinFont"><option>Times New Roman</option><option>Arial</option><option>Calibri</option><option>Cambria</option><option>Georgia</option></select></label>
+      <label>中文字体<select id="eastFont"><option>宋体</option><option>黑体</option><option>楷体</option><option>仿宋</option><option>微软雅黑</option></select></label>
+      <label>行距（倍）<input id="lineSpacing" type="number" min="1" max="3" step="0.05" placeholder="跟随样式"></label>
+      <label>段后（磅）<input id="after" type="number" min="0" max="36" step="0.5" placeholder="跟随样式"></label>
+      <label>悬挂缩进（厘米）<input id="indent" type="number" min="0" step="0.01" max="5" placeholder="自动"></label>
+      <label>对齐方式<select id="alignment"><option value="left">左对齐</option><option value="justify">两端对齐</option></select></label>
+    </div>
+    <div class="spread" id="layoutActions">
+      <small id="layoutNote">设置仅影响排版。</small>
+      <div class="row">
+        <button id="resetLayout" class="ghost">恢复全部默认</button>
+      </div>
+    </div>
+  </details>
+  <div class="paper"><div class="spread"><small id="previewLabel">示例预览</small><small id="selected"></small></div><div id="preview" tabindex="0"></div></div>
+  <div class="row controls"><button id="copy" disabled><svg><use href="#copyIcon"/></svg><span>复制到 Word</span></button><button id="download" class="primary" disabled><svg><use href="#save"/></svg><span>下载 .docx</span></button></div>
+  <small id="hint"></small>
+ </section>
+ </div>
+ <section id="review" hidden>
+   <div class="spread"><h2>核查结果</h2><div class="row"><button class="ghost" id="report">下载核查报告</button><button id="back">返回导出 ↑</button></div></div>
+   <div class="spread tools"><div id="filters" class="row"></div><input id="search" type="search" placeholder="搜索标题、作者、DOI 或期刊" aria-label="搜索核查结果"></div>
+   <small>核查后自动更新预览和导出内容。无法可靠匹配的条目保留原文。筛选仅影响下方列表。</small>
+   <div id="results"></div>
+ </section>
+ <footer class="spread"><span>CiteGuard &nbsp; · &nbsp; 免费开源 &nbsp; / &nbsp; MIT License</span><span>无需注册，无需登录</span></footer>
+</main>
+<dialog id="guide">
+ <div class="spread"><h2>使用说明</h2><button class="ghost" id="close">关闭 ×</button></div>
+ <h3>只想统一格式</h3><p>粘贴或导入文献，右侧会自动预览，可直接复制或下载。纯文本解析依赖标点和行号，请检查条数、标题和作者。修改输入会重置核查结果。</p>
+ <h3>核查引用</h3><p>核查完成后自动补全并刷新预览。下方可查看每条文献的 DOI、出处、链接和改动。联网查询 Crossref、OpenAlex、DBLP 和 arXiv。中文标题有 DOI 时按 DOI 查询。未检索到不代表文献虚构，核查也无法判断文献是否支持正文观点。</p>
+ <h3>自定义排版</h3><p>勾选要显示的字段。默认应用于全部文献，也可从“应用范围”选择某一条，为它单独增减字段。标题始终保留，缺失的字段自动跳过。出版年份和会议日期分开设置，完整会议日期可能包含年份。URL 仅用于没有 DOI 的条目。修改输入将清除单条设置。</p>
+ <p>“记住全局设置”只在本浏览器保存通用偏好。单条设置、文献和联系邮箱不会保存。原始文献信息仍可在核查详情和 BibTeX 中查看。</p>
+ <h3>Word 排版</h3><p>粘贴时选择“保留源格式”。APA 期刊名和卷号斜体，IEEE 刊名和会议论文集名斜体。国标默认正体。会议时间和举办地在详情中列出，参考文献按样式取用。请以投稿模板为准，所有样式保留输入顺序。</p>
+ <h3>LaTeX 写作</h3><p>已有正文引用时优先导出 .bib，样式交给项目模板。也可插入带编号的 thebibliography 片段。含中文时建议使用 XeLaTeX 和 ctex。统一引用键后需同步修改正文。</p>
+</dialog>
+<div role="status" id="notice" hidden></div>
+</body>
+</html>
