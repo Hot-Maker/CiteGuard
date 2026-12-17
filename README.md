@@ -1,123 +1,123 @@
 # CiteGuard
 
-**简体中文** · [English](README_EN.md) · [示例文献](examples/sample_refs.bib) · [MIT 许可证](LICENSE)
+**English** · [简体中文](README_CN.md) · [Sample bibliography](examples/sample_refs.bib) · [MIT license](LICENSE)
 
-CiteGuard 是一款免费开源的参考文献核查与排版工具。粘贴参考文献或 DOI 列表，即可比对出版记录、找出可疑引用，并按 GB/T 7714-2015、IEEE 或 APA 7 排版，导出到 Word 或 LaTeX。
+CiteGuard is a free, open-source tool for checking and formatting references. Paste a bibliography or a list of DOIs, compare entries with publication records, and export a reference list for Word or LaTeX in GB/T 7714-2015, IEEE, or APA 7 style.
 
-**无需注册、登录或配置 API 密钥。** 只想统一格式时可以离线使用。需要核对作者、年份、出处和 DOI 时，再启动联网核查。
+**No account, sign-in, or API key required.** Format references offline or run an online check to verify authors, publication years, venues, and DOIs.
 
-## 快速开始
+## Quick start
 
-安装 [Python 3.9 或更高版本](https://www.python.org/downloads/)，下载并解压项目。在包含 `pyproject.toml` 的目录打开终端，运行以下命令。
+Install [Python 3.9 or newer](https://www.python.org/downloads/). Download and extract the project, then open a terminal in the directory containing `pyproject.toml` and run the following commands.
 
 ```bash
 python -m pip install -e .
 citeguard web
 ```
 
-浏览器会自动打开 [本地工作台](http://127.0.0.1:8765)。使用期间保持终端开启，结束时按 `Ctrl+C`。如果终端找不到 `citeguard`，可改用 `python -m citeguard.cli web`。
+The [local web app](http://127.0.0.1:8765) opens in your browser. Keep the terminal open while you work and press `Ctrl+C` to stop the server. If your shell cannot find `citeguard`, use `python -m citeguard.cli web`.
 
-### 用两条 DOI 试一试
+### Try two DOIs
 
-将下面两行粘贴到「文献输入」，选择 **Word → IEEE**，然后点击 **联网核查并排版**。
+The web interface is in Chinese. Paste these lines into **文献输入** (reference input), select **Word → IEEE**, and click **联网核查并排版** (check online and format).
 
 ```text
 10.1038/nature14539
 10.1109/CVPR.2016.90
 ```
 
-第一条是 *Nature* 的期刊论文，第二条是 CVPR 的会议论文。检索成功后，预览会自动补全作者、标题和出处。点击下方的「打开文献」可以对照原始记录，展开「自动更新」可以查看字段变化。
+The first DOI identifies a journal article in *Nature* and the second a CVPR conference paper. Once the lookup succeeds, the preview fills in the authors, titles, and venues. In the results below, click **打开文献** to open the source or expand **自动更新** to review individual changes.
 
-如果只想试排版，点击「载入示例」即可。项目中的 [示例文件](examples/sample_refs.bib) 包含故意写错的年份和虚构条目，适合测试核查结果。
+To try formatting offline, click **载入示例** (load example). The [sample file](examples/sample_refs.bib) includes a deliberately incorrect year and a fictional paper so you can also test the checker.
 
-![CiteGuard 本地工作台，左侧输入 BibTeX，右侧选择 IEEE 字段并预览 Word 参考文献](docs/citeguard.png)
+![CiteGuard's local web app with BibTeX input on the left and IEEE field controls and a Word preview on the right](docs/citeguard.png)
 
-## 从输入到导出
+## Import and export
 
-可拖入 `.bib` 或 `.txt` 文件，也可以从 Word 复制参考文献列表。纯文本建议每条一行，连续编号的条目可跨行。建议先检查识别条数，尤其注意换行、作者姓名和题名中的标点。
+Drop a `.bib` or `.txt` file into the app, or paste a reference list from Word. For plain text, use one entry per line. Consecutively numbered entries can span multiple lines. Check the entry count and pay attention to line breaks, author names, and punctuation in titles.
 
-| 写作场景 | 选择 | 使用方法 |
+| Writing workflow | Tab | How to use the output |
 | --- | --- | --- |
-| Word 或 WPS | **Word** | 下载可编辑的 `.docx`，或点击「复制到 Word」，粘贴时选择「保留源格式」 |
-| 已有 LaTeX 模板 | **BibTeX** | 下载 `.bib`，默认保留原引用键。启用「统一引用键」后需要同步更新正文中的 `\cite{...}` |
-| 手写 LaTeX 文献表 | **LaTeX** | 将 `.tex` 中的 `thebibliography` 片段插入正文末尾，编号和字体由文档模板控制 |
-| 投稿系统的文本框 | **纯文本** | 直接复制或下载 `.txt`，保留文字与标点 |
+| Word or WPS | **Word** | Download an editable `.docx` or click **复制到 Word** (copy to Word) and choose **Keep Source Formatting** when pasting |
+| LaTeX template using BibTeX | **BibTeX** | Download the `.bib` file. Citation keys are preserved by default. If you enable **统一引用键** (normalize keys), update your `\cite{...}` commands as well |
+| Manually maintained LaTeX bibliography | **LaTeX** | Insert the `thebibliography` fragment from the `.tex` file near the end of your document. Your template controls numbering and fonts |
+| Submission form | **纯文本** (plain text) | Copy the text or download a `.txt` file with the formatted wording and punctuation |
 
-Word 输入采用粘贴方式。工具不会读取整篇 `.docx` 或修改正文引文字段。复杂 BibTeX 宏、字符串定义和注释可能无法完整保留，建议保留原文件。
+For Word input, paste just the bibliography. CiteGuard does not import full `.docx` files or edit in-text citation fields. Keep a copy of your original BibTeX file because complex macros, string definitions, and comments may be lost during conversion.
 
-## 自定义排版
+## Customize the reference list
 
-选好样式后，可以统一设置整份文献表要显示的字段，也可以单独调整某一条。标题始终保留，缺失的字段会自动跳过。
+After choosing a style, set the fields to display across the bibliography or adjust individual entries. Titles are always included. Missing fields are skipped.
 
-假设只想让第 2 条文献显示 DOI，按以下步骤操作。
+To show a DOI only for the second entry, follow these steps.
 
-1. 在「自定义排版」中选择「全部文献」，取消勾选 DOI。
-2. 点击 Word 预览中的第 2 条，或在「应用范围」中选中它，再勾选 DOI。
-3. 检查预览后直接导出。要取消这条例外，点击「跟随全部」。
+1. Under **自定义排版** (custom formatting), select **全部文献** (all entries) and uncheck DOI.
+2. Click the second entry in the Word preview or select it under **应用范围** (scope), then check DOI.
+3. Review the preview and export. To restore the global settings for this entry, click **跟随全部** (use global settings).
 
-| 可调整的内容 | 选项 |
+| Category | Options |
 | --- | --- |
-| 文献信息 | 作者、出版年份、期刊或会议名、卷号、期号、页码、文章编号 |
-| 会议与出版信息 | 会议日期、会议地点、出版者、出版地 |
-| 链接 | DOI、无 DOI 时的网址。DOI 可显示为链接或带前缀的标识符 |
-| 编号与版式 | 编号形式、起始编号、刊名和论文集名的正斜体，以及 Word 的中西文字体、字号、行距、段后间距、悬挂缩进和对齐方式 |
+| Bibliographic fields | Authors, publication year, journal or conference name, volume, issue, pages, and article number |
+| Event and publisher details | Conference dates, event location, publisher, and place of publication |
+| Links | DOI and a fallback URL for entries without a DOI. Display a DOI as a link or with a DOI prefix |
+| Numbering and typography | Numbering style, starting number, and italics for journal and proceedings titles. Word also supports separate Latin and Chinese fonts, font size, line spacing, paragraph spacing, hanging indent, and alignment |
 
-CiteGuard 的 IEEE 样式默认保留已知的出版年份和期号，省略会议地点与具体会议日期。隐藏期号 `no.` 不会隐藏文章编号 `Art. no.`。字段选择只影响排版，核查详情和 BibTeX 仍保留可用的书目信息。
+CiteGuard’s IEEE style includes the publication year and issue number when available. It omits conference locations and exact event dates by default. Hiding the issue number (`no.`) leaves the article number (`Art. no.`) intact. Field visibility affects the formatted bibliography. The verification details and BibTeX export retain the available metadata.
 
-「记住全局设置」会在当前浏览器保存通用偏好。单条设置仅对当前输入有效，修改输入会清空单条设置和核查结果。所有样式保留输入顺序，投稿前请按目标模板复核排序、标题大小写和刊名缩写。
+Click **记住全局设置** to save global preferences in this browser. Editing the input clears per-entry settings and verification results. All styles preserve input order. Before submission, check the required ordering, title capitalization, and journal abbreviations against your publisher’s instructions.
 
-## 如何判断一条引用是否可靠
+## Interpret verification results
 
-CiteGuard 优先使用 DOI 或 arXiv 编号，也会根据题名查找候选记录。数据来源包括 Crossref、OpenAlex、DBLP 和 arXiv。可靠匹配会自动更新预览和导出内容。证据不足或候选记录冲突时保留原文。
+CiteGuard looks up DOI and arXiv identifiers first and can also search by title. It uses Crossref, OpenAlex, DBLP, and arXiv. Reliable matches automatically update the preview and exports. CiteGuard keeps the original entry when the evidence is insufficient or candidates conflict.
 
-| 核查结果 | 建议操作 |
+| Result | What to check |
 | --- | --- |
-| 已匹配 | 打开来源，确认引用的是所需版本 |
-| 信息偏差 | 展开自动更新记录，检查作者、年份、出处、卷期和页码 |
-| 正式发表 | 找到了预印本对应的出版记录，确认正文引用的版本 |
-| 未匹配 | 检查题名和 DOI，再到出版方网站检索。数据库可能未收录该文献 |
-| 未能核实 | 查看数据源是否可用，补充标识符或稍后重试 |
-| 中文跳过 | 中文标题缺少 DOI 时跳过海外库检索。可补充 DOI 后重试 |
+| 已匹配 · Matched | Open the source to confirm you have the intended version |
+| 信息偏差 · Metadata mismatch | Review changes to the authors, year, venue, volume, issue, and pages |
+| 正式发表 · Published version found | Check whether you intended to cite the preprint or the published paper |
+| 未匹配 · No match | Double-check the title and DOI, then search the publisher’s website. The databases may lack coverage |
+| 未能核实 · Unverified | Check data source availability, add an identifier, or retry later |
+| 中文跳过 · Chinese title skipped | For a Chinese title without a DOI, CiteGuard skips the database search. Add a DOI and try again |
 
-「可能重复」会标记 DOI 或规范化标题相同的条目。工具保留原顺序，筛选结果不会缩小导出范围。可下载 HTML 核查报告留存对照。
+**可能重复** flags entries with the same DOI or normalized title. Entries stay in their original order. Searching or filtering the results leaves the full export intact. Download the HTML report to keep a record of the checks.
 
-**书目信息匹配不能证明原文支持某个观点。** 使用 AI 生成的参考文献时，请继续核对论文原文、引述内容和具体页码。
+**Matching metadata cannot establish whether a paper supports a claim.** For AI-generated citations in particular, read the source and check any quotations and page numbers.
 
-## 隐私与缓存
+## Privacy and caching
 
-- 本地排版无需访问学术数据库。联网核查会向相关数据库发送题名、DOI 或 arXiv 编号。填写可选联系邮箱后，Crossref 和 OpenAlex 可收到该邮箱。
-- 默认将查询结果缓存在本机 SQLite 数据库中，有效期为 7 天。可在「核查设置」中关闭缓存，或用环境变量 `CITEGUARD_CACHE_DIR` 指定目录。
-- 全局排版偏好不包含文献内容或联系邮箱。核查报告包含原始条目和修改记录，分享前请检查。
+- Offline formatting runs locally. Online checks send titles, DOIs, or arXiv identifiers to the relevant databases. If you enter an optional contact email, Crossref and OpenAlex may receive it.
+- By default, CiteGuard caches query results in a local SQLite database for seven days. Disable caching under **核查设置** (verification settings) or set `CITEGUARD_CACHE_DIR` to choose a cache directory.
+- Saved formatting preferences exclude references and contact email addresses. Verification reports contain original entries and changes. Review them before sharing.
 
-## 命令行
+## Command line
 
-在项目根目录运行以下示例。默认联网核查，添加 `--offline` 可仅做格式转换。
+Run these examples from the project root. The CLI checks references online by default. Use `--offline` for format conversion only.
 
 ```bash
-# 离线生成 Word 和 LaTeX 参考文献
+# Generate Word and LaTeX bibliographies offline
 citeguard check examples/sample_refs.bib --offline --format ieee --output-docx refs.docx --output-tex refs.tex
 
-# 联网核查，导出 BibTeX 和两种报告
+# Check online and export BibTeX plus HTML and JSON reports
 citeguard check examples/sample_refs.bib -o cleaned.bib --report-html report.html --report-json report.json
 
-# 查看全部选项
+# List all options
 citeguard check --help
 ```
 
-| 参数或命令 | 用途 |
+| Option or command | Purpose |
 | --- | --- |
-| `--format gbt7714`、`--format ieee`、`--format apa` | 选择排版样式，可配合 `--output-text refs.txt` |
-| `--show-event-location`、`--show-event-date`、`--hide-issue` | 分别控制 IEEE 会议地点、会议日期和期号 |
-| `--no-cache`、`citeguard clear-cache` | 本次跳过缓存，或清空本地查询缓存 |
-| `--fail-on-hallucination` | 联网核查发现 `suspected_hallucination` 时返回退出码 2。可在 JSON 报告中另查 `unverified` |
+| `--format gbt7714`, `--format ieee`, `--format apa` | Choose a style. Add `--output-text refs.txt` to save a plain-text bibliography |
+| `--show-event-location`, `--show-event-date`, `--hide-issue` | Include conference locations or dates, or hide issue numbers in IEEE output |
+| `--no-cache`, `citeguard clear-cache` | Bypass the cache for one run or clear the local query cache |
+| `--fail-on-hallucination` | Exit with code 2 if an online check flags a `suspected_hallucination`. Check the JSON report separately for `unverified` entries |
 
-离线模式不生成核查报告。输入文件与各个输出文件需使用不同路径。
+Offline runs do not generate verification reports. Use distinct paths for the input and each output file.
 
-## 参与开发
+## Contributing
 
 ```bash
 python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -v
 ```
 
-反馈解析或排版问题时，请附上脱敏后的最小输入、所选样式、实际输出和期望结果。项目采用 [MIT 许可证](LICENSE)。
+When reporting a parsing or formatting issue, include a minimal anonymized example, the selected style, the actual output, and the expected result. CiteGuard is available under the [MIT license](LICENSE).
