@@ -158,5 +158,3 @@ Copyright (c) 2026 CiteGuard Contributors
 本版本采用 [GNU Affero 通用公共许可证第 3 版](LICENSE)（`AGPL-3.0-only`）。**允许商业使用和收费服务。** 再分发时须遵守许可证中关于保留声明、许可和提供对应源码等要求。
 
 如果你修改了 CiteGuard，并允许用户通过网络与修改版交互，须按第 13 条在显著位置向所有此类用户免费提供获取该修改版对应源码的途径。例如，可将网页页脚的「源代码」链接指向实际部署版本的完整源码和构建说明。
-
-此前按 MIT 许可证发布的副本仍可按原条款使用。可查阅[变更前的 MIT 许可证](https://github.com/Hot-Maker/CiteGuard/blob/dba7fe1a6de643137a34d5f68b9668a7f1eb229c/LICENSE)。

@@ -158,5 +158,3 @@ Copyright (c) 2026 CiteGuard Contributors
 This version is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). **Commercial use and paid services are permitted.** If you redistribute the software, follow the license requirements for preserving notices, licensing the work, and providing Corresponding Source.
 
 If you modify CiteGuard and users interact with your version remotely over a network, section 13 requires you to prominently offer all such users access to the Corresponding Source of that version at no charge. For example, point the **源代码** (source code) link in the footer to the complete source and build instructions for the deployed version.
-
-Copies previously distributed under the [MIT license](https://github.com/Hot-Maker/CiteGuard/blob/dba7fe1a6de643137a34d5f68b9668a7f1eb229c/LICENSE) remain available under those terms.
