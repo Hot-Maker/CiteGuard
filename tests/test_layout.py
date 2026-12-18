@@ -88,12 +88,84 @@ class TestLayout(unittest.TestCase):
             self.assertIn("10.1234", client.post("/api/export", json=data).text)
             for override in (
                 {"start": 0},
+                {"author_limit": 0},
+                {"author_limit": True},
+                {"author_limit": 1.5},
+                {"author_limit": 10000},
+                {"author_overrides": {"1": "invalid"}},
+                {"author_overrides": {"0": 1}},
                 {"latin_font": "missing"},
                 {"line_spacing": -1},
                 {"indent_cm": 99},
             ):
                 data["layout"] = override
                 self.assertEqual(client.post("/api/export", json=data).status_code, 422)
+
+    def test_author_limit_across_outputs(self):
+        self.entry.authors = ["Alice Smith", "Ben Jones", "Cam Lee"]
+        original = self.entry.model_dump()
+        layout = Layout(author_limit=2)
+        for style, expected in (
+            ("gbt7714", "SMITH A, JONES B, et al."),
+            ("ieee", "A. Smith, B. Jones et al.,"),
+            ("apa", "Smith, A., Jones, B., et al. (2022)."),
+        ):
+            entries = [self.entry]
+            doc = Document(BytesIO(export_docx(entries, style, layout=layout)))
+            for output in (
+                export_formatted_text(entries, style, layout=layout),
+                export_latex(entries, style, layout=layout),
+                rich_text(entries, style, layout=layout),
+                doc.paragraphs[0].text,
+            ):
+                self.assertIn(expected, output)
+                self.assertNotIn("lee", output.lower())
+            exact = export_formatted_text(entries, style, layout=Layout(author_limit=3))
+            self.assertIn("lee", exact.lower())
+            self.assertNotIn("et al.", exact)
+        self.assertEqual(self.entry.model_dump(), original)
+
+    def test_style_defaults_and_all_authors(self):
+        self.entry.authors = [f"Writer{i:02}" for i in range(1, 22)]
+        for style, expected in (
+            ("gbt7714", "WRITER01, WRITER02, WRITER03, et al."),
+            ("ieee", "Writer01 et al."),
+            ("apa", "Writer19, … Writer21."),
+        ):
+            layout = Layout(author_limit="all", author_overrides={2: "auto", 3: 1}, start=8)
+            full, default, first = export_formatted_text([self.entry] * 3, style, layout=layout).splitlines()
+            self.assertEqual(full.lower().count("writer"), 21)
+            self.assertIn(expected, default)
+            self.assertEqual(first.lower().count("writer"), 1)
+            self.assertIn("et al.", first)
+
+    def test_incomplete_and_hidden_authors(self):
+        self.entry.authors = ["张三", "李四", "王五"]
+        self.entry.title = "中文论文"
+        self.entry.truncated_authors = True
+        layout = Layout(
+            author_limit=2, author_overrides={2: "all", 3: 5}, overrides={4: {"authors": False}}
+        )
+        short, full, longer, hidden = export_formatted_text([self.entry] * 4, layout=layout).splitlines()
+        self.assertIn("张三, 李四, 等. 中文论文", short)
+        for line in (full, longer):
+            self.assertIn("张三, 李四, 王五, 等. 中文论文", line)
+        self.assertTrue(hidden.startswith("[4] 中文论文"))
+
+    def test_author_limit_api(self):
+        self.entry.authors = ["Alice Smith", "Ben Jones"]
+        data = {
+            "format": "ieee",
+            "entries": [self.entry.model_dump()] * 2,
+            "layout": {"author_limit": 1, "author_overrides": {"2": "all"}},
+        }
+        with TestClient(app) as client:
+            first, second = client.post("/api/export", json=data).text.splitlines()
+            self.assertIn("A. Smith et al.", first)
+            self.assertIn("A. Smith and B. Jones", second)
+            data["format"] = "bibtex"
+            data["entries"] = data["entries"][:1]
+            self.assertIn("Alice Smith and Ben Jones", client.post("/api/export", json=data).text)
 
     def test_fields_in_all_outputs(self):
         conf = self.entry.model_copy(

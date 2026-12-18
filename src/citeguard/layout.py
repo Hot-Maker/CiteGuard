@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Dict, Literal, Optional
+from typing import Annotated, Dict, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
+AuthorLimit = Union[Literal["auto", "all"], Annotated[int, Field(strict=True, ge=1, le=9999)]]
 DisplayField = Literal[
     "authors",
     "year",
@@ -30,6 +31,8 @@ class Layout(BaseModel):
     # Positions are 1-based input indices. Citation keys can be duplicated or renamed.
     fields: Dict[DisplayField, bool] = Field(default_factory=dict)
     overrides: Dict[int, Dict[DisplayField, bool]] = Field(default_factory=dict)
+    author_limit: AuthorLimit = "auto"
+    author_overrides: Dict[Annotated[int, Field(ge=1)], AuthorLimit] = Field(default_factory=dict)
 
     def fields_for(self, index):
         return {**self.fields, **self.overrides.get(index, {})}

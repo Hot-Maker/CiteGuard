@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CiteGuard · 参考文献核查与排版</title>
-<link rel="stylesheet" href="/static/style.css">
-<script defer src="/static/app.js"></script>
+<link rel="stylesheet" href="/static/style.css?v=author-count-2">
+<script defer src="/static/app.js?v=author-count-2"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
@@ -70,6 +70,20 @@
     <div class="spread fieldFooter">
       <small id="fieldNote"></small>
       <button class="ghost" id="clearExceptions" hidden>清除单条设置</button>
+    </div>
+    <div class="row fieldFooter" id="authorSettings">
+      <label>作者数量<select id="authorMode">
+        <option value="auto">跟随样式</option><option value="all">显示全部</option><option value="custom">自定义</option>
+      </select></label>
+      <div id="authorCountBox" class="row">
+        <label for="authorCount">最多显示</label>
+        <div class="row" id="authorStepper">
+          <button type="button" id="fewerAuthors" aria-label="减少一位作者">−</button>
+          <input id="authorCount" type="number" inputmode="numeric" aria-label="最多显示作者人数" aria-describedby="authorHint" min="1" max="9999" placeholder="输入人数" autocomplete="off">
+          <button type="button" id="moreAuthors" aria-label="增加一位作者">+</button>
+        </div>位
+      </div>
+      <small id="authorHint" aria-live="polite"></small>
     </div>
     <div class="spread fieldFooter">
       <label>DOI 格式<select id="doiFormat"><option value="auto">跟随样式</option><option value="url">链接</option><option value="label">DOI 前缀</option></select></label>

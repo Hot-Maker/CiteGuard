@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Dict, List, Optional, Tuple
 
 from .models import CitationEntry
@@ -29,12 +30,82 @@ STANDARD_FIELDS = {
     "url",
 }
 
+# Combining marks used by LaTeX accent commands (\", \', \^, \c, ...).
+_ACCENT_MARKS = {
+    '"': "\u0308",
+    "'": "\u0301",
+    "`": "\u0300",
+    "^": "\u0302",
+    "~": "\u0303",
+    "=": "\u0304",
+    ".": "\u0307",
+    "u": "\u0306",
+    "v": "\u030c",
+    "H": "\u030b",
+    "r": "\u030a",
+    "c": "\u0327",
+    "k": "\u0328",
+    "d": "\u0323",
+    "b": "\u0331",
+}
+
+# LaTeX control words that stand for non-ASCII letters.
+_LATEX_LETTERS = {
+    "ss": "ß",
+    "SS": "SS",
+    "ae": "æ",
+    "AE": "Æ",
+    "oe": "œ",
+    "OE": "Œ",
+    "aa": "å",
+    "AA": "Å",
+    "o": "ø",
+    "O": "Ø",
+    "l": "ł",
+    "L": "Ł",
+    "i": "ı",
+    "j": "ȷ",
+    "dh": "ð",
+    "DH": "Ð",
+    "th": "þ",
+    "TH": "Þ",
+    "ng": "ŋ",
+    "NG": "Ŋ",
+}
+_LATEX_LETTER_RE = re.compile(
+    r"\\("
+    + "|".join(sorted((re.escape(k) for k in _LATEX_LETTERS), key=len, reverse=True))
+    + r")(?![A-Za-z])(?:\{\})?"
+)
+_ACCENT_BASE = r"(?:\\[ij]|[A-Za-z])"
+_SYMBOL_ACCENT_RE = re.compile(
+    r"\\([`'\"^~=.])\s*\{?\s*(" + _ACCENT_BASE + r")\s*\}?"
+)
+_LETTER_ACCENT_RE = re.compile(r"\\([uvHrckdb])\s*\{\s*(" + _ACCENT_BASE + r")\s*\}")
+_SPACE_ACCENT_RE = re.compile(r"\\([uvHrckdb])\s+(" + _ACCENT_BASE + r")")
+
+
+def _combine_accent(match: "re.Match[str]") -> str:
+    # \i and \j are dotless bases for accented i/j.
+    base = match.group(2)[-1]
+    return unicodedata.normalize("NFC", base + _ACCENT_MARKS[match.group(1)])
+
+
+def _decode_latex_accents(text: str) -> str:
+    """Turn BibTeX/LaTeX accent commands such as {\\"o} or \\'e into Unicode."""
+    text = _SYMBOL_ACCENT_RE.sub(_combine_accent, text)
+    text = _LETTER_ACCENT_RE.sub(_combine_accent, text)
+    text = _SPACE_ACCENT_RE.sub(_combine_accent, text)
+    return _LATEX_LETTER_RE.sub(lambda m: _LATEX_LETTERS[m.group(1)], text)
+
 
 def clean_latex_text(value: str) -> str:
     """Strip outer braces/quotes and decode common LaTeX escapes for matching."""
     text = value.strip()
     # Collapse whitespace/newlines
     text = re.sub(r"\s+", " ", text)
+    # Turn TeX accents into real characters before grouping braces are removed.
+    text = _decode_latex_accents(text)
     # Remove LaTeX commands like \emph{...}, \textbf{...}
     text = re.sub(r"\\(?:emph|textbf|textit|textrm|texttt|text)\{([^{}]*)\}", r"\1", text)
     # Common escaped punctuation
@@ -272,6 +343,17 @@ def parse_bibtex(text: str) -> List[CitationEntry]:
 
         extra = {k: v for k, v in fields.items() if k not in STANDARD_FIELDS}
 
+        if entry_type in {"phdthesis", "mastersthesis"}:
+            publisher_raw = fields.get("school") or fields.get("publisher")
+            if fields.get("school"):
+                extra.pop("school", None)
+        elif entry_type == "techreport":
+            publisher_raw = fields.get("institution") or fields.get("publisher")
+            if fields.get("institution"):
+                extra.pop("institution", None)
+        else:
+            publisher_raw = fields.get("publisher")
+
         entries.append(
             CitationEntry(
                 key=key or f"ref_{len(entries) + 1}",
@@ -288,7 +370,7 @@ def parse_bibtex(text: str) -> List[CitationEntry]:
                 event_date=fields.get("eventdate"),
                 publisher_place=fields.get("location") or fields.get("address"),
                 truncated_authors=bool(re.search(r"\band\s+others$", fields.get("author", ""), re.I)),
-                publisher=clean_latex_text(fields["publisher"]) if "publisher" in fields else None,
+                publisher=clean_latex_text(publisher_raw) if publisher_raw else None,
                 doi=doi,
                 arxiv_id=arxiv_id,
                 url=fields.get("url", "").strip() or None,

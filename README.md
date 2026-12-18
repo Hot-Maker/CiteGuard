@@ -49,6 +49,8 @@ For Word input, paste just the bibliography. CiteGuard does not import full `.do
 
 After choosing a style, set the fields to display across the bibliography or adjust individual entries. Titles are always included. Missing fields are skipped.
 
+With **作者** (authors) checked, use **作者数量** (author count) to follow the style, show all known authors, or list the first N authors. For example, a limit of 2 shortens lists of 3 or more authors. If the source already omits names, showing all known authors keeps the omission marker.
+
 To show a DOI only for the second entry, follow these steps.
 
 1. Under **自定义排版** (custom formatting), select **全部文献** (all entries) and uncheck DOI.

@@ -8,7 +8,7 @@ from datetime import date
 import re
 from typing import Iterable, List, Optional, Set
 
-from .layout import Layout
+from .layout import AuthorLimit, Layout
 from .matcher import contains_cjk, extract_surname
 from .models import CitationEntry, VerificationReport, VerificationStatus
 
@@ -53,6 +53,19 @@ def latex_escape(text: str) -> str:
     return "".join(chars.get(c, "\\" + c if c in "#$%&_{}" else c) for c in text)
 
 
+def _tex_quotes(text: str) -> str:
+    """Use TeX's paired quote glyphs instead of a literal ASCII double quote."""
+    parts = []
+    opening = True
+    for char in text:
+        if char == '"':
+            parts.append("``" if opening else "''")
+            opening = not opening
+        else:
+            parts.append(char)
+    return "".join(parts)
+
+
 def format_bibtex_entry(entry: CitationEntry, key_override: Optional[str] = None) -> str:
     """Keep original TeX grouping, accents and extra fields when the data hasn't changed."""
     from .parser import normalize_doi, _parse_bibtex_fields, clean_latex_text, split_bibtex_authors
@@ -79,6 +92,19 @@ def format_bibtex_entry(entry: CitationEntry, key_override: Optional[str] = None
     if entry.truncated_authors and authors and not authors.lower().endswith(" and others"):
         authors += " and others"
     venue = "booktitle" if entry.entry_type in {"inproceedings", "incollection", "conference"} else "journal"
+    if entry.entry_type in {"phdthesis", "mastersthesis"}:
+        publisher_field = "school"
+    elif entry.entry_type == "techreport":
+        publisher_field = "institution"
+    else:
+        publisher_field = "publisher"
+    # Keep an unusual but pre-existing publisher field name on these entry types.
+    if (
+        publisher_field != "publisher"
+        and original.get("publisher")
+        and not original.get(publisher_field)
+    ):
+        publisher_field = "publisher"
     fields = {
         "title": field("title", entry.title),
         "author": authors,
@@ -87,7 +113,7 @@ def format_bibtex_entry(entry: CitationEntry, key_override: Optional[str] = None
         "volume": entry.volume,
         "number": entry.number,
         "pages": re.sub(r"[-–—]+", "--", entry.pages or ""),
-        "publisher": field("publisher", entry.publisher),
+        publisher_field: field(publisher_field, entry.publisher),
         "doi": entry.doi or original.get("doi"),
         "eprint": original.get("eprint") or entry.arxiv_id,
         "url": None if entry.doi and normalize_doi(entry.url) == entry.doi else entry.url,
@@ -104,7 +130,7 @@ def format_bibtex_entry(entry: CitationEntry, key_override: Optional[str] = None
             value = field(name, entry.venue)
         if name == "date" and entry.year and re.match(r"^\d{4}", value):
             value = entry.year + value[4:]
-        if name not in fields or (not fields[name] and name == "eventtitle"):
+        if name not in fields or (not fields[name] and name in {"eventtitle", publisher_field}):
             fields[name] = value
     body = ",\n".join(f"  {k:<10} = {{{v}}}" for k, v in fields.items() if v)
     return f"@{entry.entry_type}{{{key},\n{body}\n}}"
@@ -133,7 +159,7 @@ def _split_name_parts(name: str) -> tuple[str, List[str]]:
         return "", []
     if "," in name:
         last, rest = [p.strip() for p in name.split(",", 1)]
-        given = [p for p in re.split(r"[\s.]+", rest) if p]
+        given = [p for p in re.split(r"\s+", rest) if p]
         return last, given
     parts = [p for p in re.split(r"\s+", name) if p]
     if len(parts) == 1:
@@ -141,43 +167,97 @@ def _split_name_parts(name: str) -> tuple[str, List[str]]:
     return parts[-1], parts[:-1]
 
 
-def _format_authors_gbt7714(authors: List[str], is_cjk: bool) -> str:
-    if not authors:
+def _given_initials(given: List[str], *, periods: bool = True) -> str:
+    """Initials for Western given names, preserving hyphenated names.
+
+    ``Mei-Ling`` becomes ``M.-L.`` and ``Hans Jürgen`` becomes ``H. J.``.
+    With ``periods=False`` (GB/T 7714) the same names become ``M-L`` and ``H J``.
+    """
+    rendered_parts: List[str] = []
+    for part in given:
+        hyphen_parts: List[str] = []
+        for segment in part.split("-"):
+            tokens = [t for t in re.split(r"[.\s]+", segment) if t]
+            if tokens:
+                initials = " ".join(t[0].upper() + ("." if periods else "") for t in tokens)
+                hyphen_parts.append(initials)
+        if hyphen_parts:
+            rendered_parts.append("-".join(hyphen_parts))
+    return " ".join(rendered_parts)
+
+
+def _format_authors(entry: CitationEntry, style: str, limit: AuthorLimit) -> str:
+    names = entry.authors
+    if not names:
         return ""
-    formatted: List[str] = []
-    for a in authors[:3]:
-        if is_cjk or contains_cjk(a):
-            formatted.append(a.strip())
-        else:
-            last, given = _split_name_parts(a)
-            initials = " ".join(p[0].upper() for p in given if p)
+    abbreviated = entry.truncated_authors
+    apa_ellipsis = False
+    if limit == "auto":
+        if style == "gbt7714":
+            limit = 3
+        elif style == "ieee" and (len(names) > 6 or abbreviated):
+            limit = 1
+        elif style == "apa":
+            # APA 7 keeps the last author after an ellipsis.
+            abbreviated = False
+            if len(names) > 20:
+                names = names[:19] + names[-1:]
+                apa_ellipsis = True
+    if isinstance(limit, int) and len(names) > limit:
+        names = names[:limit]
+        abbreviated = True
+
+    chinese = style == "gbt7714" and contains_cjk(entry.title)
+    formatted = []
+    for name in names:
+        if chinese or contains_cjk(name):
+            formatted.append(name.strip())
+            continue
+        last, given = _split_name_parts(name)
+        initials = _given_initials(given, periods=style != "gbt7714")
+        if style == "gbt7714":
             formatted.append(f"{last.upper()} {initials}".strip())
-    if len(authors) > 3:
-        return ", ".join(formatted) + (", 等" if is_cjk else ", et al")
-    return ", ".join(formatted)
+        elif style == "ieee":
+            formatted.append(f"{initials} {last}".strip())
+        else:
+            formatted.append(f"{last}, {initials}".strip(", "))
+
+    if style == "gbt7714":
+        if abbreviated:
+            formatted.append("等" if chinese else "et al")
+        return ", ".join(formatted)
+    if abbreviated:
+        return ", ".join(formatted) + (" et al." if style == "ieee" else ", et al.")
+    if len(formatted) == 1:
+        return formatted[0]
+    if apa_ellipsis:
+        return ", ".join(formatted[:-1]) + ", … " + formatted[-1]
+    if style == "ieee" and len(formatted) == 2:
+        return " and ".join(formatted)
+    conjunction = ", and " if style == "ieee" else ", & "
+    return ", ".join(formatted[:-1]) + conjunction + formatted[-1]
 
 
-def _gbt_spans(entry: CitationEntry, layout: Layout) -> List[Span]:
+def _gbt_spans(entry: CitationEntry, layout: Layout, authors: str) -> List[Span]:
     """Format a citation according to GB/T 7714-2015."""
-    is_cjk = contains_cjk(entry.title)
     doc_code = "[C]" if entry.entry_type in {"inproceedings", "conference"} else "[J]"
-    if entry.entry_type == "book":
+    if entry.entry_type in {"book", "incollection"}:
         doc_code = "[M]"
 
-    doc_code = {"phdthesis": "[D]", "mastersthesis": "[D]", "techreport": "[R]"}.get(
-        entry.entry_type, doc_code
-    )
-    author_str = _format_authors_gbt7714(entry.authors, is_cjk)
-    parts: List[str] = []
-    if author_str:
-        parts.append(f"{author_str}.")
-    if entry.truncated_authors and len(entry.authors) <= 3 and author_str:
-        parts[0] = author_str + (", 等." if is_cjk else ", et al.")
+    doc_code = {
+        "phdthesis": "[D]",
+        "mastersthesis": "[D]",
+        "techreport": "[R]",
+        "misc": "[EB/OL]",
+        "online": "[EB/OL]",
+    }.get(entry.entry_type, doc_code)
+    parts = [f"{authors}."] if authors else []
     title = entry.title.rstrip(" .")
     runs = []
     italic = layout.italic_venue("gbt7714")
-    if doc_code == "[C]" and entry.venue:
-        parts.append(f"{title}[C]//")
+    host_in_venue = (doc_code == "[C]" or entry.entry_type == "incollection") and bool(entry.venue)
+    if host_in_venue:
+        parts.append(f"{title}{doc_code}//")
         runs.append((" ".join(parts), False))
         runs.append((entry.venue.rstrip(" ."), italic))
         runs.append((".", False))
@@ -198,60 +278,15 @@ def _gbt_spans(entry: CitationEntry, layout: Layout) -> List[Span]:
     pages = ", ".join(x for x in (entry.pages, entry.article_number) if x)
     details = ": ".join(x for x in (main, pages) if x)
     if details:
-        separator = ", " if entry.venue and doc_code != "[C]" else " "
+        separator = ", " if entry.venue and not host_in_venue else " "
         runs.append((separator + details + ".", False))
-    elif entry.venue and doc_code != "[C]" and not entry.venue.endswith("."):
+    elif entry.venue and not host_in_venue and not entry.venue.endswith("."):
         runs.append((".", False))
     return runs
 
 
 def format_gbt7714(entry: CitationEntry, index: int) -> str:
     return _plain(citation_spans(entry, index, "gbt7714"))
-
-
-def _ieee_authors(entry: CitationEntry) -> str:
-    """Format a citation according to IEEE style."""
-    formatted_authors: List[str] = []
-    for a in entry.authors[:6]:
-        if contains_cjk(a):
-            formatted_authors.append(a)
-        else:
-            last, given = _split_name_parts(a)
-            initials = " ".join("-".join(x[0].upper() + "." for x in p.split("-") if x) for p in given if p)
-            formatted_authors.append(f"{initials} {last}".strip())
-    if len(entry.authors) > 6 or (formatted_authors and entry.truncated_authors):
-        author_str = f"{formatted_authors[0]} et al."
-    elif len(formatted_authors) == 2:
-        author_str = " and ".join(formatted_authors)
-    elif len(formatted_authors) > 1:
-        author_str = ", ".join(formatted_authors[:-1]) + ", and " + formatted_authors[-1]
-    elif formatted_authors:
-        author_str = formatted_authors[0]
-    else:
-        author_str = ""
-
-    return author_str
-
-
-def _apa_authors(entry: CitationEntry) -> str:
-    formatted_authors = []
-    for a in entry.authors:
-        if contains_cjk(a):
-            formatted_authors.append(a)
-        else:
-            last, given = _split_name_parts(a)
-            initials = " ".join(f"{p[0].upper()}." for p in given if p)
-            formatted_authors.append(f"{last}, {initials}".strip(", "))
-    if len(formatted_authors) > 20:
-        return ", ".join(formatted_authors[:19]) + ", … " + formatted_authors[-1]
-    if len(formatted_authors) > 1:
-        author_str = ", ".join(formatted_authors[:-1]) + ", & " + formatted_authors[-1]
-    elif formatted_authors:
-        author_str = formatted_authors[0]
-    else:
-        author_str = ""
-
-    return author_str
 
 
 # Each span stores literal text and its italic flag. Never locate a venue by
@@ -298,8 +333,20 @@ def _visible_entry(e, style, ieee, fields):
     proceedings = e.entry_type in {"conference", "inproceedings"}
     chapter = e.entry_type == "incollection"
     book = e.entry_type == "book"
-    publisher_default = book or (proceedings and style != "ieee") or (chapter and style == "apa")
+    publisher_default = (
+        book
+        or (proceedings and style != "ieee")
+        or (chapter and style in {"apa", "gbt7714"})
+        or e.entry_type in {"phdthesis", "mastersthesis", "techreport"}
+    )
     venue = e.venue
+    url = e.url
+    # arXiv's standard BibTeX export has eprint/archivePrefix but no journal or url.
+    arxiv_doi = (e.doi or "").lower().startswith("10.48550/arxiv")
+    if not venue and e.arxiv_id and (not e.doi or arxiv_doi):
+        venue = f"arXiv preprint arXiv:{e.arxiv_id}"
+        if not url and not e.doi:
+            url = f"https://arxiv.org/abs/{e.arxiv_id}"
     if venue and e.year and (style == "ieee" or not visible("year", True)):
         if proceedings or chapter:
             venue = venue.removeprefix(e.year + " ")
@@ -337,9 +384,10 @@ def _visible_entry(e, style, ieee, fields):
             "pages": pages if visible("pages", True) else None,
             "article_number": article if visible("article_number", True) else None,
             "publisher": e.publisher if visible("publisher", publisher_default) else None,
+            "url": url,
             "publisher_place": (
                 e.publisher_place
-                if visible("publisher_place", style == "gbt7714" and (book or proceedings))
+                if visible("publisher_place", style == "gbt7714" and (book or proceedings or chapter))
                 else None
             ),
         }
@@ -371,17 +419,18 @@ def citation_spans(
         identifier = e.paper_url if show_link else None
         return prefix + [(identifier or e.key, False)]
     e = _visible_entry(e, style, ieee, fields)
+    authors = _format_authors(e, style, layout.author_overrides.get(index, layout.author_limit))
     if style == "gbt7714":
-        runs = _gbt_spans(e, layout)
+        runs = _gbt_spans(e, layout, authors)
     else:
-        runs = _article_spans(e, style, layout, fields)
+        runs = _article_spans(e, style, layout, fields, authors)
     link = layout.reference_link(e, style) if show_link else ""
     if link:
         runs.append((" " + link, False))
     return prefix + runs
 
 
-def _article_spans(e, style, layout, fields):
+def _article_spans(e, style, layout, fields, authors):
     book = e.entry_type == "book"
     proceedings = e.entry_type in {"inproceedings", "conference", "incollection"}
     runs: List[Span] = []
@@ -391,7 +440,6 @@ def _article_spans(e, style, layout, fields):
             runs.append((text, italic))
 
     if style == "ieee":
-        authors = _ieee_authors(e)
         if authors:
             add(authors + ", ")
         details = [
@@ -413,7 +461,9 @@ def _article_spans(e, style, layout, fields):
                 add(". " + publication)
         else:
             title = e.title.rstrip(" .,")
-            add(f'"{title}{"," if more else "."}"')
+            # IEEE does not add a comma/period after titles ending in ? or !.
+            ending = "" if title.endswith(("?", "!")) else ("," if more else ".")
+            add(f'"{title}{ending}"')
         if e.venue:
             add(" in " if proceedings else " ")
             venue = e.venue.rstrip(" ,")
@@ -427,7 +477,6 @@ def _article_spans(e, style, layout, fields):
         if (more or book) and not runs[-1][0].endswith("."):
             add(".")
     elif style == "apa":
-        authors = _apa_authors(e)
         year = f"({e.year or 'n.d.'})." if fields.get("year", True) else ""
         if authors:
             add(authors if authors.endswith(".") else authors + ".")
@@ -513,7 +562,7 @@ def export_latex(
         spans = citation_spans(e, i, style, ieee, body_layout)
         parts = []
         for value, italic in spans:
-            literal = latex_escape(value)
+            literal = _tex_quotes(latex_escape(value))
             parts.append(r"\textit{" + literal + "}" if italic else literal)
         lines.append(r"\bibitem{" + key + "} " + "".join(parts))
     return "\n".join(lines + [r"\end{thebibliography}", ""])

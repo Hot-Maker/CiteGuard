@@ -59,6 +59,40 @@ class TestParser(unittest.TestCase):
         self.assertEqual(entries[0].title, "Deep Learning Basics")
         self.assertEqual(entries[0].year, "2022")
 
+    def test_parse_latex_accents(self) -> None:
+        bib = r"""
+        @article{accents,
+          title={Schr{\"o}dinger, {R}{\'e}nyi, \c{c}a, \o, \ae},
+          author={M{\"u}ller, Hans-J{\"u}rgen},
+          journal={Journal of Physics},
+          year={2023}
+        }
+        """
+        entry = parse_bibtex(bib)[0]
+        self.assertEqual(entry.title, "Schrödinger, Rényi, ça, ø, æ")
+        self.assertEqual(entry.authors, ["Müller, Hans-Jürgen"])
+
+    def test_parse_thesis_and_report_institution(self) -> None:
+        bib = r"""
+        @phdthesis{thesis,
+          title={A Thesis},
+          author={Radford, Alec},
+          school={University of Toronto},
+          year={2019}
+        }
+        @techreport{report,
+          title={A Report},
+          author={Radford, Alec},
+          institution={OpenAI},
+          year={2019}
+        }
+        """
+        thesis, report = parse_bibtex(bib)
+        self.assertEqual(thesis.publisher, "University of Toronto")
+        self.assertEqual(report.publisher, "OpenAI")
+        self.assertNotIn("school", thesis.extra_fields)
+        self.assertNotIn("institution", report.extra_fields)
+
 
 if __name__ == "__main__":
     unittest.main()

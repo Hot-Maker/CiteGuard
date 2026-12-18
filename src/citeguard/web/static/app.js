@@ -25,6 +25,11 @@ async function post(path, body, signal) {
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
+    if (response.status === 422 && Array.isArray(data.detail) && data.detail.some(error =>
+      error.type === "extra_forbidden" && error.loc?.[1] === "layout" &&
+      ["author_limit", "author_overrides"].includes(error.loc[2]))) {
+      throw new Error("当前后台版本不支持作者数量设置。请保留此页面，重启 CiteGuard 服务后重新选择作者数量。");
+    }
     throw new Error(typeof data.detail === "string" ? data.detail : "请检查输入和核查设置。");
   }
   return response;
@@ -53,6 +58,7 @@ function update() {
   report = null;
   entries = [];
   overrides = {};
+  authorOverrides = {};
   $("scope").value="0";
   populateScope();
   showFields();
@@ -90,6 +96,7 @@ const fieldDefinitions = [
   ["publisher_place","出版地"]
 ];
 let globalFields = {}, overrides = {};
+let authorLimit = "auto", authorOverrides = {};
 const controls = new Map();
 function currentEntries() {
   return report ? report.results.map(r => r.cleaned) : entries.length ? entries : demo;
@@ -112,8 +119,66 @@ function populateScope() {
     (i+1)+" · "+(entry.title || entry.doi || entry.arxiv_id || entry.key), String(i+1))));
   select.value = Number(prior)<select.length ? prior : "0";
 }
+function showAuthorSettings(pos) {
+  const limit = authorOverrides[pos] ?? authorLimit;
+  const custom = Number.isInteger(limit);
+  $("authorSettings").hidden = !controls.get("authors").checked;
+  $("authorMode").value = custom ? "custom" : limit;
+  $("authorMode").parentElement.classList.toggle("special", Object.hasOwn(authorOverrides,pos));
+  const count = $("authorCount");
+  if (!custom) count.value = "";
+  else if (count.valueAsNumber !== limit) count.value = limit;
+  $("fewerAuthors").disabled = limit === 1;
+  $("moreAuthors").disabled = limit === Number(count.max);
+  const hints = {
+    gbt7714:"超过 3 位时列前 3 位。",
+    ieee:"超过 6 位时只列首位。",
+    apa:"超过 20 位时列前 19 位和末位。"
+  };
+  const hint = limit === "all" ? "列出所有已知作者。" : hints[$("style").value];
+  $("authorHint").textContent = custom ? "超过 " + limit + " 位时，后续作者用“等”或“et al.”表示。"
+    : hint + "直接输入人数即可自定义。";
+}
+function setAuthorLimit(value) {
+  const pos = Number($("scope").value);
+  if (pos) {
+    if (value === authorLimit) delete authorOverrides[pos];
+    else authorOverrides[pos] = value;
+  } else {
+    authorLimit = value;
+    for (const [index,limit] of Object.entries(authorOverrides)) {
+      if (limit === value) delete authorOverrides[index];
+    }
+  }
+  preview();
+}
+function currentAuthorCount() {
+  const count = $("authorCount");
+  return count.value && count.validity.valid ? count.valueAsNumber : 3;
+}
+$("authorMode").onchange = () => {
+  const mode = $("authorMode").value;
+  if (mode !== "custom") return setAuthorLimit(mode);
+  setAuthorLimit(currentAuthorCount());
+  $("authorCount").focus();
+  $("authorCount").select();
+};
+$("fewerAuthors").onclick = () => setAuthorLimit(currentAuthorCount() - 1);
+$("moreAuthors").onclick = () => setAuthorLimit(currentAuthorCount() + 1);
+$("authorCount").oninput = event => {
+  const count = event.target;
+  if (count.value && count.validity.valid) setAuthorLimit(count.valueAsNumber);
+  else {
+    invalidate();
+    $("authorHint").textContent = "请输入 1 到 9999 之间的整数。";
+  }
+};
+$("authorCount").onblur = event => {
+  if (!event.target.value || !event.target.validity.valid) preview();
+};
 function showFields() {
-  const pos = Number($("scope").value), list = currentEntries(), exceptions = Object.keys(overrides).length;
+  const pos = Number($("scope").value), list = currentEntries();
+  const exceptions = new Set([...Object.keys(overrides), ...Object.keys(authorOverrides)]).size;
   const individual = overrides[pos] || {};
   let mixed = false;
   for (const [key,box] of controls) {
@@ -127,13 +192,14 @@ function showFields() {
     box.parentElement.classList.toggle("special",custom);
     box.parentElement.title = custom ? "此字段单独设置，点击可恢复跟随全部" : "";
   }
+  showAuthorSettings(pos);
   $("resetFields").textContent = pos ? "跟随全部" : "恢复样式默认";
   $("clearExceptions").hidden = !exceptions || !!pos;
   $("fieldNote").textContent = pos ? "仅调整本条。带圆点的字段已单独设置。"
     : mixed ? "横线表示按文献类型显示。标题保留，缺失项跳过。"
     : "勾选要显示的字段。标题保留，缺失项跳过。";
   $("customState").textContent = exceptions ? exceptions+" 条单独设置" :
-    Object.keys(globalFields).length ? "已自定义" : "跟随样式";
+    Object.keys(globalFields).length || authorLimit !== "auto" ? "已自定义" : "跟随样式";
 }
 for (const [key,label] of fieldDefinitions) {
   const row = document.createElement("label"), box = document.createElement("input");
@@ -185,11 +251,11 @@ $("preview").onclick = event => {
 };
 $("resetFields").onclick = () => {
   const pos = Number($("scope").value);
-  if (pos) delete overrides[pos];
-  else { globalFields = {}; $("doiFormat").value="auto"; }
+  if (pos) { delete overrides[pos]; delete authorOverrides[pos]; }
+  else { globalFields = {}; authorLimit="auto"; $("doiFormat").value="auto"; }
   preview();
 };
-$("clearExceptions").onclick = () => { overrides={}; preview(); };
+$("clearExceptions").onclick = () => { overrides={}; authorOverrides={}; preview(); };
 function settings() {
   return Object.fromEntries(layoutIds.map(id => {
     const el = $(id);
@@ -213,6 +279,8 @@ try {
   if (stored) {
     const prefs = JSON.parse(stored);
     applySettings(prefs);
+    const limit = prefs.authorLimit;
+    if (limit === "all" || (Number.isInteger(limit) && limit >= 1 && limit <= 9999)) authorLimit = limit;
     for (const [name] of fieldDefinitions) {
       if (typeof prefs.fields?.[name] === "boolean") globalFields[name]=prefs.fields[name];
     }
@@ -227,6 +295,8 @@ function customLayout() {
   const number = id => $(id).value === "" ? null : Number($(id).value);
   return {
     fields:globalFields, overrides,
+    ...(authorLimit !== "auto" ? {author_limit:authorLimit} : {}),
+    ...(Object.keys(authorOverrides).length ? {author_overrides:authorOverrides} : {}),
     numbering:$("numbering").value, start:type==="latex" || $("start").disabled ? 1 : number("start"),
     doi:$("doiFormat").value, venue_style:$("venueStyle").value,
     latin_font:$("latinFont").value, east_asia_font:$("eastFont").value,
@@ -265,12 +335,13 @@ function validateLayout() {
 $("saveLayout").onclick = () => {
   if (!validateLayout()) return;
   try {
-    localStorage.setItem(preferenceKey,JSON.stringify({...settings(),fields:globalFields}));
+    localStorage.setItem(preferenceKey,JSON.stringify({...settings(),fields:globalFields,authorLimit}));
     notify("已在此浏览器记住排版设置");
   } catch { notify("浏览器无法保存偏好，当前排版仍然有效。"); }
 };
 $("resetLayout").onclick = () => {
   globalFields = {}; overrides={};
+  authorLimit = "auto"; authorOverrides = {};
   selectScope(0);
   applySettings({...defaults,style:$("style").value});
   try { localStorage.removeItem(preferenceKey); } catch { /* No storage available. */ }
