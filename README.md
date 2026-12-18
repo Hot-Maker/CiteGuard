@@ -17,9 +17,17 @@ citeguard web
 
 The [local web app](http://127.0.0.1:8765) opens in your browser. Keep the terminal open while you work and press `Ctrl+C` to stop the server. If your shell cannot find `citeguard`, use `python -m citeguard.cli web`.
 
-### Try two DOIs
+### Try formatting offline
 
-The web interface is in Chinese. Paste these lines into **文献输入** (reference input), select **Word → IEEE**, and click **联网核查并排版** (check online and format).
+The web interface is in Chinese. Click **载入示例** (load example) and select **Word → GB/T 7714-2015**. Under **自定义排版** (custom formatting), enter `2` in the **最多显示** (maximum authors) box. The preview updates immediately. Copy it to Word or download a `.docx` file.
+
+The screenshot shows the same setting applied to two BibTeX entries. The input on the left keeps every author. The preview on the right lists the first two.
+
+![CiteGuard with the author limit set to 2, minus and plus buttons beside the input, and a Word preview showing two names followed by et al.](docs/citeguard.png)
+
+### Check two DOIs online
+
+Paste these lines into **文献输入** (reference input), select **Word → IEEE**, and click **联网核查并排版** (check online and format).
 
 ```text
 10.1038/nature14539
@@ -28,9 +36,7 @@ The web interface is in Chinese. Paste these lines into **文献输入** (refere
 
 The first DOI identifies a journal article in *Nature* and the second a CVPR conference paper. Once the lookup succeeds, the preview fills in the authors, titles, and venues. In the results below, click **打开文献** to open the source or expand **自动更新** to review individual changes.
 
-To try formatting offline, click **载入示例** (load example). The [sample file](examples/sample_refs.bib) includes a deliberately incorrect year and a fictional paper so you can also test the checker.
-
-![CiteGuard's local web app with BibTeX input on the left and IEEE field controls and a Word preview on the right](docs/citeguard.png)
+To explore the checker’s warnings, import the [sample file](examples/sample_refs.bib). It includes a deliberately incorrect year and a fictional paper.
 
 ## Import and export
 
@@ -49,13 +55,25 @@ For Word input, paste just the bibliography. CiteGuard does not import full `.do
 
 After choosing a style, set the fields to display across the bibliography or adjust individual entries. Titles are always included. Missing fields are skipped.
 
-With **作者** (authors) checked, use **作者数量** (author count) to follow the style, show all known authors, or list the first N authors. For example, a limit of 2 shortens lists of 3 or more authors. If the source already omits names, showing all known authors keeps the omission marker.
+### Set the author limit
+
+On the **Word**, **LaTeX**, or **纯文本** (plain text) tab, open **自定义排版** and check **作者** (authors). Enter a number in **最多显示** or use **− / +**. Either action switches **作者数量** (author count) to custom mode. Selecting **自定义** first focuses the box and selects the number for editing.
+
+| Author count | What appears in the reference list |
+| --- | --- |
+| 跟随样式 · Follow style | GB/T lists the first 3 when there are more than 3 authors. IEEE lists only the first when there are more than 6. APA 7 lists the first 19 and the last when there are more than 20. |
+| 显示全部 · Show all | Lists every known author and keeps an omission marker if the source already left out names. |
+| 自定义 · Custom | Enter a whole number from 1 to 9999. A limit of 2 keeps both names on a two-author paper. Longer lists show the first two names followed by “等” or “et al.” |
+
+**To show all authors for the second entry only**, set **应用范围** (scope) to **全部文献** (all entries) and enter the limit for the list. Then click the second entry in the Word preview or select it under **应用范围**. Choose **显示全部**. Click **跟随全部** to restore all global settings for that entry.
+
+### Choose which fields to display
 
 To show a DOI only for the second entry, follow these steps.
 
 1. Under **自定义排版** (custom formatting), select **全部文献** (all entries) and uncheck DOI.
-2. Click the second entry in the Word preview or select it under **应用范围** (scope), then check DOI.
-3. Review the preview and export. To restore the global settings for this entry, click **跟随全部** (use global settings).
+2. Select the second entry under **应用范围** and check DOI.
+3. Review the preview and export.
 
 | Category | Options |
 | --- | --- |
