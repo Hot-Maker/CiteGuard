@@ -130,14 +130,22 @@
    <small>核查后自动更新预览和导出内容。无法可靠匹配的条目保留原文。筛选仅影响下方列表。</small>
    <div id="results"></div>
  </section>
- <footer class="spread"><span>CiteGuard &nbsp; · &nbsp; 免费开源 &nbsp; / &nbsp; MIT License</span><span>无需注册，无需登录</span></footer>
+ <footer class="spread">
+  <span>CiteGuard · 免费开源 · 无需注册或登录</span>
+  <span class="row">
+   <a href="https://github.com/Hot-Maker/CiteGuard" target="_blank" rel="noopener noreferrer">源代码</a>
+   <a href="https://github.com/Hot-Maker/CiteGuard/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0-only</a>
+   <a href="https://github.com/Hot-Maker/CiteGuard/blob/main/README_CN.md#学术诚信与免责声明" target="_blank" rel="noopener noreferrer">免责声明与隐私</a>
+  </span>
+ </footer>
 </main>
 <dialog id="guide">
  <div class="spread"><h2>使用说明</h2><button class="ghost" id="close">关闭 ×</button></div>
  <h3>只想统一格式</h3><p>粘贴或导入文献，右侧会自动预览，可直接复制或下载。纯文本解析依赖标点和行号，请检查条数、标题和作者。修改输入会重置核查结果。</p>
  <h3>核查引用</h3><p>核查完成后自动补全并刷新预览。下方可查看每条文献的 DOI、出处、链接和改动。联网查询 Crossref、OpenAlex、DBLP 和 arXiv。中文标题有 DOI 时按 DOI 查询。未检索到不代表文献虚构，核查也无法判断文献是否支持正文观点。</p>
  <h3>自定义排版</h3><p>勾选要显示的字段。默认应用于全部文献，也可从“应用范围”选择某一条，为它单独增减字段。标题始终保留，缺失的字段自动跳过。出版年份和会议日期分开设置，完整会议日期可能包含年份。URL 仅用于没有 DOI 的条目。修改输入将清除单条设置。</p>
- <p>“记住全局设置”只在本浏览器保存通用偏好。单条设置、文献和联系邮箱不会保存。原始文献信息仍可在核查详情和 BibTeX 中查看。</p>
+ <p>“记住全局设置”只在本浏览器保存通用偏好，不含单条设置、文献和联系邮箱。原始文献信息仍可在核查详情和 BibTeX 中查看。</p>
+ <h3>学术诚信与隐私</h3><p>核查结果仅供参考，请对照原文核实引用。使用他人部署的网站时，服务器会收到你的输入。联网核查可能向 Crossref 和 OpenAlex 发送你填写的邮箱。查询结果默认在服务端缓存，有效期为 7 天，可在「核查设置」中关闭缓存。</p>
  <h3>Word 排版</h3><p>粘贴时选择“保留源格式”。APA 期刊名和卷号斜体，IEEE 刊名和会议论文集名斜体。国标默认正体。会议时间和举办地在详情中列出，参考文献按样式取用。请以投稿模板为准，所有样式保留输入顺序。</p>
  <h3>LaTeX 写作</h3><p>已有正文引用时优先导出 .bib，样式交给项目模板。也可插入带编号的 thebibliography 片段。含中文时建议使用 XeLaTeX 和 ctex。统一引用键后需同步修改正文。</p>
 </dialog>

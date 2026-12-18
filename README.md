@@ -1,6 +1,6 @@
 # CiteGuard
 
-**English** · [简体中文](README_CN.md) · [Sample bibliography](examples/sample_refs.bib) · [MIT license](LICENSE)
+**English** · [简体中文](README_CN.md) · [Sample bibliography](examples/sample_refs.bib) · [AGPL-3.0-only](LICENSE)
 
 CiteGuard is a free, open-source tool for checking and formatting references. Paste a bibliography or a list of DOIs, compare entries with publication records, and export a reference list for Word or LaTeX in GB/T 7714-2015, IEEE, or APA 7 style.
 
@@ -101,12 +101,19 @@ CiteGuard looks up DOI and arXiv identifiers first and can also search by title.
 
 **可能重复** flags entries with the same DOI or normalized title. Entries stay in their original order. Searching or filtering the results leaves the full export intact. Download the HTML report to keep a record of the checks.
 
-**Matching metadata cannot establish whether a paper supports a claim.** For AI-generated citations in particular, read the source and check any quotations and page numbers.
+## Academic integrity and disclaimer
 
-## Privacy and caching
+**A match cannot establish whether a paper supports a claim. A missing match does not prove a reference was fabricated.** Read the original work and check the authors, edition, quotations, and page numbers. Verify AI-generated references before citing them. Authors remain responsible for what they submit.
 
-- Offline formatting runs locally. Online checks send titles, DOIs, or arXiv identifiers to the relevant databases. If you enter an optional contact email, Crossref and OpenAlex may receive it.
-- By default, CiteGuard caches query results in a local SQLite database for seven days. Disable caching under **核查设置** (verification settings) or set `CITEGUARD_CACHE_DIR` to choose a cache directory.
+CiteGuard assists with reference checking and formatting. Third-party databases may have gaps, update delays, rate limits, or outages. Follow the terms of each service you use.
+
+CiteGuard is provided as is, without warranty of accuracy or completeness of the checks, metadata, or formatting. To the extent permitted by applicable law, copyright holders and contributors disclaim liability for losses arising from use of the software or inability to use it. See [sections 15–17 of the license](LICENSE).
+
+## Privacy notice and caching
+
+- The default local app formats references on your computer. If you use a hosted instance, its server receives your input. For confidential or unpublished material, run CiteGuard locally and format offline.
+- Online checks send titles, DOIs, or arXiv identifiers to the relevant databases. If you enter an optional contact email, Crossref and OpenAlex may receive it. Each provider handles this information under its own privacy policy.
+- CiteGuard caches query results on the machine running the app. Cached results are valid for seven days by default. Disable caching under **核查设置** (verification settings), set `CITEGUARD_CACHE_DIR` to choose a directory, or run `citeguard clear-cache` to clear existing entries.
 - Saved formatting preferences exclude references and contact email addresses. Verification reports contain original entries and changes. Review them before sharing.
 
 ## Command line
@@ -140,4 +147,16 @@ python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -v
 ```
 
-When reporting a parsing or formatting issue, include a minimal anonymized example, the selected style, the actual output, and the expected result. CiteGuard is available under the [MIT license](LICENSE).
+When reporting a parsing or formatting issue, include a minimal anonymized example, the selected style, the actual output, and the expected result.
+
+## Our open source commitment and license
+
+We aim to keep CiteGuard’s core checking and formatting features free and open source. Students, educators, and researchers can run them locally without an account or subscription. Visit the [project repository](https://github.com/Hot-Maker/CiteGuard) to browse the source, report issues, or contribute.
+
+Copyright (c) 2026 CiteGuard Contributors
+
+This version is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). **Commercial use and paid services are permitted.** If you redistribute the software, follow the license requirements for preserving notices, licensing the work, and providing Corresponding Source.
+
+If you modify CiteGuard and users interact with your version remotely over a network, section 13 requires you to prominently offer all such users access to the Corresponding Source of that version at no charge. For example, point the **源代码** (source code) link in the footer to the complete source and build instructions for the deployed version.
+
+Copies previously distributed under the [MIT license](https://github.com/Hot-Maker/CiteGuard/blob/dba7fe1a6de643137a34d5f68b9668a7f1eb229c/LICENSE) remain available under those terms.
