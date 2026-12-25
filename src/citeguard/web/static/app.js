@@ -104,9 +104,11 @@ function currentEntries() {
 function defaultField(field,entry) {
   const style = $("style").value;
   const conference = ["conference","inproceedings"].includes(entry.entry_type);
+  const chapter = entry.entry_type === "incollection";
+  const thesisOrReport = ["phdthesis","mastersthesis","techreport"].includes(entry.entry_type);
   if (field === "publisher") return entry.entry_type==="book" || (conference && style!=="ieee") ||
-    (entry.entry_type==="incollection" && style==="apa");
-  if (field === "publisher_place") return style==="gbt7714" && (conference || entry.entry_type==="book");
+    (chapter && ["apa","gbt7714"].includes(style)) || thesisOrReport;
+  if (field === "publisher_place") return style==="gbt7714" && (conference || entry.entry_type==="book" || chapter);
   return !["event_date","event_location"].includes(field);
 }
 function batchValue(field,entry) {
@@ -556,7 +558,9 @@ async function verify() {
       const lines = buffer.split("\n");
       buffer = lines.pop();
       for (const line of lines) {
+        if (!line.trim()) continue;
         const data = JSON.parse(line);
+        if (data.error) throw new Error(data.error);
         if (data.results) result = data;
         else {
           bar.value = data.done;

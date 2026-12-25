@@ -90,6 +90,59 @@ class TestMatcher(unittest.TestCase):
 
     def test_title_similarity_normalization(self) -> None:
         self.assertEqual(title_similarity("Attention Is All You Need!", "attention is all you need"), 1.0)
+        self.assertEqual(title_similarity("Sørensen–Dice & Łukasz", "Sorensen-Dice and Lukasz"), title_similarity("Sorensen-Dice & Lukasz", "Sorensen-Dice and Lukasz"))
+
+    def test_multiword_surnames_suffixes_and_latin_folds(self) -> None:
+        entry = CitationEntry(
+            key="tsne2008",
+            title="Visualizing Data using t-SNE",
+            authors=["Laurens van der Maaten", "Robert J. Smith Jr.", "Sørensen, Poul"],
+            year="2008",
+        )
+        cand = CandidateRecord(
+            source="crossref",
+            title="Visualizing Data using t-SNE",
+            authors=["van der Maaten, Laurens", "Smith, Robert J., Jr.", "Sorensen, Poul"],
+            year="2008",
+            venue="Journal of Machine Learning Research",
+            is_preprint=False,
+        )
+        res = evaluate_entry(1, entry, [cand], ["crossref"])
+        self.assertEqual(res.status, VerificationStatus.VERIFIED)
+        self.assertEqual(res.author_similarity, 1.0)
+
+    def test_merge_complementary_fields_across_sources(self) -> None:
+        entry = CitationEntry(
+            key="vit",
+            title="An Image is Worth 16x16 Words",
+            authors=["Dosovitskiy, Alexey"],
+            year="2021",
+        )
+        dblp = CandidateRecord(
+            source="dblp",
+            title="An Image is Worth 16x16 Words",
+            authors=["Alexey Dosovitskiy"],
+            year="2021",
+            venue="ICLR",
+            entry_type="inproceedings",
+            is_preprint=False,
+        )
+        crossref = CandidateRecord(
+            source="crossref",
+            title="An Image is Worth 16x16 Words",
+            authors=["Dosovitskiy, Alexey"],
+            year="2021",
+            venue="ICLR",
+            doi="10.1234/iclr.2021.1",
+            pages="1-12",
+            event_location="Virtual",
+            is_preprint=False,
+        )
+        res = evaluate_entry(1, entry, [dblp, crossref], ["dblp", "crossref"])
+        self.assertEqual(res.status, VerificationStatus.VERIFIED)
+        self.assertEqual(res.cleaned.doi, "10.1234/iclr.2021.1")
+        self.assertEqual(res.cleaned.pages, "1-12")
+        self.assertEqual(res.cleaned.event_location, "Virtual")
 
 
 if __name__ == "__main__":

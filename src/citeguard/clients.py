@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import re
+import time
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 import httpx
 
+from . import __version__
 from .cache import LocalCache
 from .models import CandidateRecord
 from .parser import normalize_doi
 
-DEFAULT_USER_AGENT = "CiteGuard/1.0.0"
+DEFAULT_USER_AGENT = f"CiteGuard/{__version__}"
+_RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+_SOURCE_MIN_INTERVALS: Dict[str, float] = {
+    "crossref": 0.0,
+    "openalex": 0.0,
+    "dblp": 0.4,
+    "arxiv": 0.6,
+}
 
 PREPRINT_VENUES = (
     "arxiv",
@@ -274,7 +284,7 @@ def _parse_dblp_hits(data: Dict[str, Any]) -> List[CandidateRecord]:
 
 
 class AcademicAPIClient:
-    """Async multi-source academic metadata client with polite rate-limiting & SQLite caching."""
+    """Async multi-source academic metadata client with per-source rate-limiting & SQLite caching."""
 
     def __init__(
         self,
@@ -282,65 +292,120 @@ class AcademicAPIClient:
         mailto: Optional[str] = None,
         concurrency: int = 5,
         timeout: float = 7.0,
+        max_retries: int = 2,
+        source_intervals: Optional[Dict[str, float]] = None,
     ):
         self.cache = cache or LocalCache()
         self.mailto = mailto
-        self.semaphore = asyncio.Semaphore(max(1, concurrency))
+        limit = max(1, concurrency)
+        self.semaphore = asyncio.Semaphore(limit)
+        self._source_semaphores: Dict[str, asyncio.Semaphore] = {
+            "crossref": asyncio.Semaphore(limit),
+            "openalex": asyncio.Semaphore(limit),
+            "dblp": asyncio.Semaphore(1),
+            "arxiv": asyncio.Semaphore(1),
+        }
+        self._source_intervals: Dict[str, float] = dict(_SOURCE_MIN_INTERVALS)
+        if source_intervals:
+            self._source_intervals.update(source_intervals)
+        self._last_request_at: Dict[str, float] = {}
         self.timeout = timeout
-        ua = f"CiteGuard/1.0.0 (mailto:{mailto})" if mailto else DEFAULT_USER_AGENT
+        self.max_retries = max(0, max_retries)
+        ua = f"CiteGuard/{__version__} (mailto:{mailto})" if mailto else DEFAULT_USER_AGENT
         self.headers = {"User-Agent": ua, "Accept": "application/json"}
+
+    @staticmethod
+    def _source_for_url(url: str) -> str:
+        if "api.crossref.org" in url:
+            return "crossref"
+        if "api.openalex.org" in url:
+            return "openalex"
+        if "dblp.org" in url:
+            return "dblp"
+        if "arxiv.org" in url:
+            return "arxiv"
+        return "other"
+
+    @staticmethod
+    def _retry_delay(resp: Optional[httpx.Response], attempt: int) -> float:
+        if resp is not None:
+            retry_after = resp.headers.get("Retry-After")
+            if retry_after:
+                try:
+                    seconds = float(retry_after.strip())
+                    if seconds > 0:
+                        return min(5.0, max(0.2, seconds))
+                except ValueError:
+                    pass
+        return min(4.0, 0.5 * (2**attempt) + random.uniform(0.0, 0.25))
+
+    async def _request_with_retry(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        params: Optional[Dict[str, Any]],
+        headers: Dict[str, str],
+        *,
+        allow_404: bool = False,
+    ) -> Optional[httpx.Response]:
+        source = self._source_for_url(url)
+        src_sem = self._source_semaphores.get(source)
+        interval = self._source_intervals.get(source, 0.0)
+
+        for attempt in range(self.max_retries + 1):
+            try:
+                if src_sem is not None:
+                    async with src_sem:
+                        if interval > 0:
+                            elapsed = time.monotonic() - self._last_request_at.get(source, 0.0)
+                            if elapsed < interval:
+                                await asyncio.sleep(interval - elapsed)
+                        async with self.semaphore:
+                            self._last_request_at[source] = time.monotonic()
+                            resp = await client.get(
+                                url, params=params, headers=headers, timeout=self.timeout
+                            )
+                else:
+                    async with self.semaphore:
+                        resp = await client.get(url, params=params, headers=headers, timeout=self.timeout)
+
+                if resp.status_code == 200:
+                    return resp
+                if resp.status_code == 404 and allow_404:
+                    return None
+                if resp.status_code in _RETRYABLE_STATUSES and attempt < self.max_retries:
+                    await asyncio.sleep(self._retry_delay(resp, attempt))
+                    continue
+                raise ConnectionError("Academic service unavailable")
+            except httpx.HTTPError:
+                if attempt < self.max_retries:
+                    await asyncio.sleep(self._retry_delay(None, attempt))
+                    continue
+                raise ConnectionError("Academic service unavailable")
+        raise ConnectionError("Academic service unavailable")
 
     async def _request_json(
         self, client: httpx.AsyncClient, url: str, params: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
-        for attempt in range(2):
-            try:
-                async with self.semaphore:
-                    resp = await client.get(
-                        url,
-                        params=params,
-                        headers=self.headers if "dblp.org" not in url else {"User-Agent": DEFAULT_USER_AGENT},
-                        timeout=self.timeout,
-                    )
-                if resp.status_code == 200:
-                    return resp.json()
-                if resp.status_code == 404 and url.startswith("https://api.crossref.org/works/"):
-                    return {"message": None}
-                if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
-                    await asyncio.sleep(1.2)
-                    continue
-                raise ConnectionError("Academic service unavailable")
-            except (httpx.HTTPError, ValueError):
-                if attempt == 0:
-                    await asyncio.sleep(0.6)
-                    continue
-                raise ConnectionError("Academic service unavailable")
-        raise ConnectionError("Academic service unavailable")
+        headers = self.headers if "dblp.org" not in url else {"User-Agent": DEFAULT_USER_AGENT}
+        allow_404 = url.startswith(
+            ("https://api.crossref.org/works/", "https://api.openalex.org/works/")
+        )
+        resp = await self._request_with_retry(client, url, params, headers, allow_404=allow_404)
+        if resp is None:
+            return {"message": None}
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise ConnectionError("Academic service unavailable") from exc
 
     async def _request_text(
         self, client: httpx.AsyncClient, url: str, params: Optional[Dict[str, Any]] = None
     ) -> str:
-        for attempt in range(2):
-            try:
-                async with self.semaphore:
-                    resp = await client.get(
-                        url,
-                        params=params,
-                        headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/atom+xml"},
-                        timeout=self.timeout,
-                    )
-                if resp.status_code == 200:
-                    return resp.text
-                if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
-                    await asyncio.sleep(1.2)
-                    continue
-                raise ConnectionError("Academic service unavailable")
-            except httpx.HTTPError:
-                if attempt == 0:
-                    await asyncio.sleep(0.6)
-                    continue
-                raise ConnectionError("Academic service unavailable")
-        raise ConnectionError("Academic service unavailable")
+        headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/atom+xml"}
+        resp = await self._request_with_retry(client, url, params, headers, allow_404=False)
+        assert resp is not None
+        return resp.text
 
     async def lookup_crossref_doi(self, client: httpx.AsyncClient, doi: str) -> Optional[CandidateRecord]:
         cached = self.cache.get("v4:crossref_doi", doi)
@@ -356,6 +421,21 @@ class AcademicAPIClient:
 
         record = _parse_crossref_item(data["message"])
         self.cache.set("v4:crossref_doi", doi, record.model_dump())
+        return record
+
+    async def lookup_openalex_doi(self, client: httpx.AsyncClient, doi: str) -> Optional[CandidateRecord]:
+        cached = self.cache.get("v4:openalex_doi", doi)
+        if cached is not None:
+            return CandidateRecord(**cached) if cached else None
+
+        url = f"https://api.openalex.org/works/https://doi.org/{quote(doi, safe='/')}"
+        params: Dict[str, Any] = {"mailto": self.mailto} if self.mailto else {}
+        data = await self._request_json(client, url, params=params or None)
+        if not data or data == {"message": None}:
+            return None
+
+        record = _parse_openalex_item(data)
+        self.cache.set("v4:openalex_doi", doi, record.model_dump())
         return record
 
     async def search_crossref_title(self, client: httpx.AsyncClient, title: str) -> List[CandidateRecord]:

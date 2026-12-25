@@ -30,6 +30,21 @@ STANDARD_FIELDS = {
     "url",
 }
 
+_DEFAULT_BIBTEX_STRINGS = {
+    "jan": "January",
+    "feb": "February",
+    "mar": "March",
+    "apr": "April",
+    "may": "May",
+    "jun": "June",
+    "jul": "July",
+    "aug": "August",
+    "sep": "September",
+    "oct": "October",
+    "nov": "November",
+    "dec": "December",
+}
+
 # Combining marks used by LaTeX accent commands (\", \', \^, \c, ...).
 _ACCENT_MARKS = {
     '"': "\u0308",
@@ -192,7 +207,7 @@ def _find_matching_delimiter(text: str, start: int, open_ch: str, close_ch: str)
     return -1
 
 
-def _parse_bibtex_fields(body: str) -> Dict[str, str]:
+def _parse_bibtex_fields(body: str, strings: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     """Parse key = value pairs inside a BibTeX entry body."""
     fields: Dict[str, str] = {}
     i = 0
@@ -260,7 +275,11 @@ def _parse_bibtex_fields(body: str) -> Dict[str, str]:
                 val_start = i
                 while i < n and body[i] not in ",#\r\n":
                     i += 1
-                value_parts.append(body[val_start:i].strip())
+                token = body[val_start:i].strip()
+                if strings and token.lower() in strings:
+                    value_parts.append(strings[token.lower()])
+                else:
+                    value_parts.append(token)
 
             while i < n and body[i] in " \t\r\n":
                 i += 1
@@ -275,8 +294,9 @@ def _parse_bibtex_fields(body: str) -> Dict[str, str]:
 
 
 def parse_bibtex(text: str) -> List[CitationEntry]:
-    """Parse all BibTeX entries from text, ignoring @comment/@preamble/@string."""
+    """Parse all BibTeX entries from text, expanding @string macros and ignoring @comment/@preamble."""
     entries: List[CitationEntry] = []
+    strings: Dict[str, str] = dict(_DEFAULT_BIBTEX_STRINGS)
     i = 0
     n = len(text)
 
@@ -307,7 +327,11 @@ def parse_bibtex(text: str) -> List[CitationEntry]:
         inner = text[j + 1 : end_idx].strip()
         i = end_idx + 1
 
-        if entry_type in {"comment", "preamble", "string", ""}:
+        if entry_type == "string":
+            strings.update(_parse_bibtex_fields(inner, strings))
+            continue
+
+        if entry_type in {"comment", "preamble", ""}:
             continue
 
         # Split citation key from field body
@@ -316,7 +340,7 @@ def parse_bibtex(text: str) -> List[CitationEntry]:
             raise ValueError("BibTeX 条目缺少引用键后的逗号。")
         key = inner[:comma_idx].strip()
         body = inner[comma_idx + 1 :]
-        fields = _parse_bibtex_fields(body)
+        fields = _parse_bibtex_fields(body, strings)
 
         title = clean_latex_text(fields.get("title", ""))
         authors = split_bibtex_authors(fields.get("author", ""))
@@ -342,6 +366,8 @@ def parse_bibtex(text: str) -> List[CitationEntry]:
             arxiv_id = extract_arxiv_id("arXiv:" + fields["eprint"])
 
         extra = {k: v for k, v in fields.items() if k not in STANDARD_FIELDS}
+        if "eventlocation" in extra:
+            extra.pop("eventlocation", None)
 
         if entry_type in {"phdthesis", "mastersthesis"}:
             publisher_raw = fields.get("school") or fields.get("publisher")
@@ -354,6 +380,11 @@ def parse_bibtex(text: str) -> List[CitationEntry]:
         else:
             publisher_raw = fields.get("publisher")
 
+        event_loc_raw = fields.get("venue") or fields.get("eventlocation")
+        event_name_raw = fields.get("eventtitle")
+        event_date_raw = fields.get("eventdate")
+        pub_place_raw = fields.get("location") or fields.get("address")
+
         entries.append(
             CitationEntry(
                 key=key or f"ref_{len(entries) + 1}",
@@ -365,10 +396,10 @@ def parse_bibtex(text: str) -> List[CitationEntry]:
                 volume=clean_latex_text(fields["volume"]) if "volume" in fields else None,
                 number=clean_latex_text(fields["number"]) if "number" in fields else None,
                 pages=clean_latex_text(fields["pages"]).replace("--", "-") if "pages" in fields else None,
-                event_location=fields.get("venue") or fields.get("eventlocation"),
-                event_name=fields.get("eventtitle"),
-                event_date=fields.get("eventdate"),
-                publisher_place=fields.get("location") or fields.get("address"),
+                event_location=clean_latex_text(event_loc_raw) if event_loc_raw else None,
+                event_name=clean_latex_text(event_name_raw) if event_name_raw else None,
+                event_date=clean_latex_text(event_date_raw) if event_date_raw else None,
+                publisher_place=clean_latex_text(pub_place_raw) if pub_place_raw else None,
                 truncated_authors=bool(re.search(r"\band\s+others$", fields.get("author", ""), re.I)),
                 publisher=clean_latex_text(publisher_raw) if publisher_raw else None,
                 doi=doi,
@@ -473,6 +504,32 @@ def _publisher_reference(text):
     if journal:
         title, venue, yr, volume, pages = journal.groups()
         return names, title, venue + " " + yr, volume, pages
+    return None
+
+
+_APA_ABBREV_RE = re.compile(
+    r"(?:^|[\s(\[/])(?:"
+    r"e\.g|i\.e|vs|cf|al|etc|dr|mr|mrs|ms|prof|st|no|vol|fig|eq|inc|ltd|corp|dept|univ|ed|eds|pp|ch|sec|"
+    r"approx|est|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|u\.s|u\.k|u\.s\.a|ph\.d|"
+    r"(?:[A-Z]\.)+[A-Z]"
+    r")$",
+    re.I,
+)
+
+
+def _split_apa_title_and_rest(text: str) -> Optional[Tuple[str, str]]:
+    """Split an APA title from trailing venue/publisher while preserving abbreviations and ?/!."""
+    for match in re.finditer(r"([.?!])(?:\s+|$)", text):
+        punct = match.group(1)
+        before = text[: match.start()]
+        after = text[match.end() :].strip()
+        if punct in {"?", "!"}:
+            return text[: match.start() + 1].strip(), after
+        if not after:
+            return before.strip(" .,"), ""
+        if _APA_ABBREV_RE.search(before):
+            continue
+        return before.strip(" .,"), after
     return None
 
 
@@ -598,11 +655,14 @@ def _parse_single_plaintext_line(line: str, idx: int) -> Optional[CitationEntry]
                 pages = page[1] if page else None
         else:
             # Pattern 3: APA / generic period-separated: Authors (Year). Title. Venue.
-            apa_match = re.search(r"^(.+?)\s*\((\d{4})\)\.\s*([^.]+?)\.\s*(.*)$", cleaned)
-            if apa_match:
-                author_str, apa_year, title_str, rest = apa_match.groups()
-                year = apa_year
-                title = title_str.strip(" .,")
+            apa_head = re.match(r"^(.+?)\s*\((\d{4}[a-z]?|n\.d\.)\)\.\s*(.+)$", cleaned, re.I)
+            apa_split = _split_apa_title_and_rest(apa_head.group(3)) if apa_head else None
+            if apa_head and apa_split:
+                author_str, apa_year_raw, _ = apa_head.groups()
+                title_str, rest = apa_split
+                year_digits = re.match(r"(\d{4})", apa_year_raw)
+                year = year_digits.group(1) if year_digits else None
+                title = title_str.strip(" ,") if title_str.endswith(("?", "!")) else title_str.strip(" .,")
                 authors = [
                     a.strip()
                     for a in re.split(r",?\s*&\s*|\s+and\s+|,\s+(?=[^,]+,\s*[A-Z]\.)", author_str)
@@ -682,18 +742,49 @@ def _parse_single_plaintext_line(line: str, idx: int) -> Optional[CitationEntry]
 def parse_plaintext_references(text: str) -> List[CitationEntry]:
     """Parse a multi-line plain-text reference list into CitationEntry items."""
     entries: List[CitationEntry] = []
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    raw_lines = text.splitlines()
     marker = r"(?:\[\d+\]|\(\d+\)|\d+\.\s)"
-    if lines and re.fullmatch(r"(?:references|bibliography|参考文献)[:：]?", lines[0], re.I):
-        lines.pop(0)
-    if lines and re.match(marker, lines[0]):
+
+    idx = 0
+    while idx < len(raw_lines) and not raw_lines[idx].strip():
+        idx += 1
+    if idx < len(raw_lines) and re.fullmatch(
+        r"(?:references|bibliography|参考文献)[:：]?", raw_lines[idx].strip(), re.I
+    ):
+        idx += 1
+        while idx < len(raw_lines) and not raw_lines[idx].strip():
+            idx += 1
+
+    remaining = raw_lines[idx:]
+    non_empty = [ln.strip() for ln in remaining if ln.strip()]
+    if not non_empty:
+        return []
+
+    if re.match(marker, non_empty[0]):
         joined = []
-        for line in lines:
+        for line in non_empty:
             if re.match(marker, line):
                 joined.append(line)
             else:
                 joined[-1] += " " + line
         lines = joined
+    else:
+        blocks: List[List[str]] = []
+        current: List[str] = []
+        for ln in remaining:
+            stripped = ln.strip()
+            if stripped:
+                current.append(stripped)
+            elif current:
+                blocks.append(current)
+                current = []
+        if current:
+            blocks.append(current)
+        if len(blocks) >= 2 and any(len(b) > 1 for b in blocks):
+            lines = [" ".join(b) for b in blocks]
+        else:
+            lines = non_empty
+
     for line in lines:
         entry = _parse_single_plaintext_line(line, len(entries) + 1)
         if entry:

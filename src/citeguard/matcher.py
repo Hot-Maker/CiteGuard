@@ -17,6 +17,67 @@ from .models import (
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
 PREPRINT_HINT_RE = re.compile(r"\b(arxiv|biorxiv|medrxiv|preprint|corr)\b", re.IGNORECASE)
+_LATIN_FOLDS = str.maketrans(
+    {
+        "ø": "o",
+        "Ø": "o",
+        "ð": "d",
+        "Ð": "d",
+        "þ": "th",
+        "Þ": "th",
+        "ß": "ss",
+        "æ": "ae",
+        "Æ": "ae",
+        "œ": "oe",
+        "Œ": "oe",
+        "ł": "l",
+        "Ł": "l",
+        "đ": "d",
+        "Đ": "d",
+        "ı": "i",
+        "İ": "i",
+    }
+)
+_NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v", "phd", "md"}
+_SURNAME_PARTICLES = {
+    "van",
+    "von",
+    "de",
+    "del",
+    "della",
+    "der",
+    "den",
+    "da",
+    "di",
+    "du",
+    "la",
+    "le",
+    "el",
+    "al",
+    "st",
+    "san",
+    "santa",
+    "dos",
+    "das",
+    "ter",
+    "ten",
+    "te",
+}
+_SUPPLEMENTAL_FIELDS = (
+    "doi",
+    "volume",
+    "number",
+    "pages",
+    "article_number",
+    "publisher",
+    "publisher_place",
+    "event_name",
+    "event_location",
+    "event_date",
+    "arxiv_id",
+    "url",
+)
+_SOURCE_MERGE_PRIORITY = {"crossref": 0, "openalex": 1, "dblp": 2, "arxiv": 3}
 
 
 def contains_cjk(text: str) -> bool:
@@ -31,7 +92,8 @@ def normalize_for_match(text: str) -> str:
     """Normalize text for accent-insensitive, punctuation-free similarity matching."""
     if not text:
         return ""
-    decomposed = unicodedata.normalize("NFKD", text)
+    folded = text.translate(_LATIN_FOLDS)
+    decomposed = unicodedata.normalize("NFKD", folded)
     ascii_only = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     lowered = ascii_only.lower()
     alnum = re.sub(r"[\W_]", " ", lowered)
@@ -53,6 +115,14 @@ def title_similarity(a: str, b: str) -> float:
     return round(0.65 * seq + 0.35 * jaccard, 4)
 
 
+def _surname_core(normalized_surname: str) -> str:
+    """Strip leading nobiliary particles from multi-word surnames for fallback matching."""
+    words = normalized_surname.split()
+    while len(words) > 1 and words[0] in _SURNAME_PARTICLES:
+        words.pop(0)
+    return " ".join(words)
+
+
 def extract_surname(author: str) -> str:
     """Extract normalized author surname from 'Last, First' or 'First Last'."""
     cleaned = author.strip()
@@ -60,18 +130,36 @@ def extract_surname(author: str) -> str:
         return ""
     if "," in cleaned:
         surname = cleaned.split(",", 1)[0].strip()
-    else:
-        tokens = cleaned.split()
-        surname = tokens[-1] if tokens else cleaned
-    return normalize_for_match(surname)
+        tokens = surname.split()
+        while len(tokens) > 1 and normalize_for_match(tokens[-1]) in _NAME_SUFFIXES:
+            tokens.pop()
+        return normalize_for_match(" ".join(tokens))
+
+    tokens = cleaned.split()
+    while len(tokens) > 1 and normalize_for_match(tokens[-1]) in _NAME_SUFFIXES:
+        tokens.pop()
+    if not tokens:
+        return ""
+    start = len(tokens) - 1
+    while start > 1 and normalize_for_match(tokens[start - 1]) in _SURNAME_PARTICLES:
+        start -= 1
+    return normalize_for_match(" ".join(tokens[start:]))
+
+
+def _surnames_match(a: str, b: str) -> bool:
+    sa = extract_surname(a)
+    sb = extract_surname(b)
+    if not sa or not sb:
+        return False
+    return sa == sb or _surname_core(sa) == _surname_core(sb)
 
 
 def author_similarity(orig_authors: List[str], cand_authors: List[str]) -> float:
-    """Compute overlap ratio of normalized author surnames."""
+    """Compute overlap ratio of normalized author surnames (particle-tolerant)."""
     if not orig_authors or not cand_authors:
         return 0.0
-    s_orig: Set[str] = {extract_surname(a) for a in orig_authors if extract_surname(a)}
-    s_cand: Set[str] = {extract_surname(a) for a in cand_authors if extract_surname(a)}
+    s_orig: Set[str] = {_surname_core(extract_surname(a)) for a in orig_authors if extract_surname(a)}
+    s_cand: Set[str] = {_surname_core(extract_surname(a)) for a in cand_authors if extract_surname(a)}
     if not s_orig or not s_cand:
         return 0.0
     overlap = len(s_orig & s_cand)
@@ -97,12 +185,34 @@ def _is_short_venue_acronym(venue: str) -> bool:
     return upper_count >= 2
 
 
-def _score_candidate(entry: CitationEntry, cand: CandidateRecord) -> Tuple[float, float, float]:
+def _anchor_reference(
+    entry: CitationEntry, candidates: List[CandidateRecord]
+) -> Tuple[str, List[str]]:
+    """Derive reference title/authors from an identifier-matched anchor when input omits title."""
+    if entry.title:
+        return entry.title, entry.authors
+    for cand in candidates:
+        exact_id = (entry.doi and cand.doi and entry.doi.lower() == cand.doi.lower()) or (
+            entry.arxiv_id and cand.arxiv_id and entry.arxiv_id == cand.arxiv_id
+        )
+        if exact_id and cand.title:
+            return cand.title, entry.authors or cand.authors
+    return entry.title, entry.authors
+
+
+def _score_candidate(
+    entry: CitationEntry,
+    cand: CandidateRecord,
+    ref_title: str = "",
+    ref_authors: Optional[List[str]] = None,
+) -> Tuple[float, float, float]:
     exact_id = (entry.doi and cand.doi and entry.doi.lower() == cand.doi.lower()) or (
         entry.arxiv_id and entry.arxiv_id == cand.arxiv_id
     )
-    t_sim = 1.0 if not entry.title and exact_id and cand.title else title_similarity(entry.title, cand.title)
-    a_sim = author_similarity(entry.authors, cand.authors) if (entry.authors and cand.authors) else 0.5
+    query_title = ref_title or entry.title
+    query_authors = ref_authors if ref_authors is not None else entry.authors
+    t_sim = 1.0 if not query_title and exact_id and cand.title else title_similarity(query_title, cand.title)
+    a_sim = author_similarity(query_authors, cand.authors) if (query_authors and cand.authors) else 0.5
     pub_bonus = 0.04 if (not cand.is_preprint and cand.venue) else 0.0
     doi_bonus = 0.03 if (entry.doi and cand.doi and entry.doi.lower() == cand.doi.lower()) else 0.0
     combined = 0.72 * t_sim + 0.25 * a_sim + pub_bonus + doi_bonus
@@ -116,7 +226,8 @@ def pick_best_candidate(
     if not candidates:
         return None, 0.0, 0.0, 0.0
 
-    scored = [(_score_candidate(entry, c), c) for c in candidates]
+    ref_title, ref_authors = _anchor_reference(entry, candidates)
+    scored = [(_score_candidate(entry, c, ref_title, ref_authors), c) for c in candidates]
     scored.sort(
         key=lambda item: (
             bool(
@@ -136,6 +247,93 @@ def pick_best_candidate(
     )
     (score, t_sim, a_sim), best = scored[0]
     return best, score, t_sim, a_sim
+
+
+def _merge_equivalent_candidates(
+    best: CandidateRecord, candidates: List[CandidateRecord]
+) -> CandidateRecord:
+    """Fill missing supplemental fields on `best` from other candidates of the same publication."""
+    others = [c for c in candidates if c is not best and c.is_preprint == best.is_preprint]
+    if not others:
+        return best
+
+    others.sort(key=lambda c: _SOURCE_MERGE_PRIORITY.get(c.source, 99))
+    updates = {}
+    for cand in others:
+        same_doi = bool(best.doi and cand.doi and best.doi.lower() == cand.doi.lower())
+        same_work = same_doi or (
+            title_similarity(best.title, cand.title) >= 0.96
+            and (not best.authors or not cand.authors or author_similarity(best.authors, cand.authors) >= 0.8)
+            and (not best.year or not cand.year or best.year == cand.year)
+        )
+        if not same_work:
+            continue
+        for field_name in _SUPPLEMENTAL_FIELDS:
+            if getattr(best, field_name) or field_name in updates:
+                continue
+            val = getattr(cand, field_name)
+            if val:
+                updates[field_name] = val
+
+    return best.model_copy(update=updates) if updates else best
+
+
+def _detect_candidate_conflict(
+    entry: CitationEntry,
+    best: CandidateRecord,
+    candidates: List[CandidateRecord],
+    t_sim: float,
+    a_sim: float,
+    same_doi: bool,
+) -> Optional[str]:
+    """Return a conflict explanation if `best` should not automatically update `entry`."""
+    if (
+        entry.doi
+        and best.doi
+        and not same_doi
+        and not is_entry_preprint(entry)
+        and any(
+            c.doi and c.doi.lower() == entry.doi.lower() and title_similarity(c.title, entry.title) < 0.85
+            for c in candidates
+        )
+    ):
+        return "原文 DOI 指向另一篇文献，与候选标题存在冲突。请对照来源人工确认，已保留原文。"
+
+    if same_doi and t_sim < 0.85:
+        if contains_cjk(entry.title):
+            return "该 DOI 在海外库中登记为外文标题，请对照原文人工确认，已保留原文。"
+        return "原文 DOI 对应的权威记录与所填标题不一致。请对照来源人工确认，已保留原文。"
+
+    if best.is_preprint and entry.venue and not is_entry_preprint(entry) and t_sim >= 0.90:
+        return "仅检索到预印本记录，而原文标注了正式发表出处。请对照来源人工确认，已保留原文。"
+
+    if (
+        t_sim >= 0.90
+        and entry.authors
+        and best.authors
+        and not same_doi
+        and (a_sim < 0.65 or not _surnames_match(entry.authors[0], best.authors[0]))
+    ):
+        return "候选记录与原文的首位作者或作者列表存在冲突。请对照来源人工确认，已保留原文。"
+
+    if entry.authors and best.authors and a_sim == 0 and t_sim >= 0.72:
+        return "候选记录与原文的作者列表完全不匹配。请对照来源人工确认，已保留原文。"
+
+    if 0.72 <= t_sim < 0.90 and (not same_doi or not entry.authors or not best.authors or a_sim < 0.5):
+        return "候选记录与原文的标题、作者或版本存在冲突。请对照来源人工确认，已保留原文。"
+
+    if (
+        t_sim >= 0.90
+        and not same_doi
+        and not entry.authors
+        and not entry.arxiv_id
+        and len(normalize_for_match(entry.title).split()) <= 2
+        and not entry.year
+        and not entry.venue
+    ):
+        return "标题过短且缺少作者或年份信息，无法唯一确认文献，已保留原文。"
+
+    return None
 
 
 def _format_authors_preview(authors: List[str], limit: int = 4) -> str:
@@ -168,39 +366,10 @@ def evaluate_entry(
     best, score, t_sim, a_sim = pick_best_candidate(entry, candidates)
 
     same_doi = bool(best and best.doi and entry.doi and entry.doi.lower() == best.doi.lower())
-    if best and (
-        (
-            entry.doi
-            and best.doi
-            and not same_doi
-            and not is_entry_preprint(entry)
-            and any(
-                c.doi and c.doi.lower() == entry.doi.lower() and title_similarity(c.title, entry.title) < 0.85
-                for c in candidates
-            )
-        )
-        or (t_sim >= 0.72 and not same_doi and t_sim < 0.90)
-        or (
-            t_sim >= 0.9
-            and entry.authors
-            and best.authors
-            and not same_doi
-            and (a_sim < 0.65 or extract_surname(entry.authors[0]) != extract_surname(best.authors[0]))
-        )
-        or (
-            t_sim >= 0.90
-            and not same_doi
-            and not entry.authors
-            and not entry.arxiv_id
-            and len(normalize_for_match(entry.title).split()) <= 2
-            and not entry.year
-            and not entry.venue
-        )
-        or (entry.authors and best.authors and a_sim == 0 and t_sim >= 0.72)
-        or (best.doi and entry.doi and entry.doi.lower() == best.doi.lower() and t_sim < 0.85)
-        or (0.72 <= t_sim < 0.9 and (not entry.authors or not best.authors or a_sim < 0.5))
-        or (best.is_preprint and entry.venue and not is_entry_preprint(entry) and t_sim >= 0.9)
-    ):
+    conflict_reason = (
+        _detect_candidate_conflict(entry, best, candidates, t_sim, a_sim, same_doi) if best else None
+    )
+    if best and conflict_reason:
         return VerificationResult(
             index=index,
             original=entry,
@@ -211,7 +380,7 @@ def evaluate_entry(
             title_similarity=t_sim,
             author_similarity=a_sim,
             sources_checked=sources_checked,
-            summary="候选记录与原文的标题、作者或版本存在冲突。请对照来源人工确认，已保留原文。",
+            summary=conflict_reason,
         )
 
     if best is None or t_sim < 0.72:
@@ -228,6 +397,7 @@ def evaluate_entry(
             sources_checked=sources_checked,
         )
 
+    best = _merge_equivalent_candidates(best, candidates)
     cleaned = entry.model_copy(deep=True)
     diffs: List[FieldDiff] = []
     has_material_mismatch = False
@@ -248,9 +418,7 @@ def evaluate_entry(
 
     # 2. Authors check
     if best.authors:
-        if entry.authors and (
-            a_sim < 0.65 or extract_surname(entry.authors[0]) != extract_surname(best.authors[0])
-        ):
+        if entry.authors and (a_sim < 0.65 or not _surnames_match(entry.authors[0], best.authors[0])):
             has_material_mismatch = True
             diffs.append(
                 FieldDiff(
@@ -273,18 +441,14 @@ def evaluate_entry(
                     entry.truncated_authors
                     or (
                         len(entry.authors) == len(best.authors)
-                        and all(
-                            extract_surname(a) == extract_surname(b)
-                            for a, b in zip(entry.authors, best.authors)
-                        )
+                        and all(_surnames_match(a, b) for a, b in zip(entry.authors, best.authors))
                         and sum(map(len, best.authors)) > sum(map(len, entry.authors))
                     )
                 )
             )
             or (
                 len(best.authors) > len(entry.authors)
-                and [extract_surname(a) for a in entry.authors]
-                == [extract_surname(a) for a in best.authors[: len(entry.authors)]]
+                and all(_surnames_match(a, b) for a, b in zip(entry.authors, best.authors))
             )
         ):
             diffs.append(

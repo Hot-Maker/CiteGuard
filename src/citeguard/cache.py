@@ -36,10 +36,14 @@ class LocalCache:
             self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn.execute("PRAGMA busy_timeout = 10000")
+        return conn
 
     def _init_db(self) -> None:
         with closing(self._connect()) as conn, conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS api_cache (
@@ -53,6 +57,7 @@ class LocalCache:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_api_cache_created_at ON api_cache(created_at)"
             )
+        self.prune_expired()
 
     @staticmethod
     def _hash_key(namespace: str, query: str) -> str:
@@ -97,6 +102,46 @@ class LocalCache:
                 )
         except (sqlite3.Error, TypeError):
             return
+
+    def prune_expired(self) -> int:
+        if not self.enabled or not self.db_path.exists():
+            return 0
+        cutoff = time.time() - self.ttl_seconds
+        try:
+            with closing(self._connect()) as conn, conn:
+                cur = conn.execute("DELETE FROM api_cache WHERE created_at < ?", (cutoff,))
+                return cur.rowcount or 0
+        except sqlite3.Error:
+            return 0
+
+    def stats(self) -> dict[str, Any]:
+        info: dict[str, Any] = {
+            "enabled": self.enabled,
+            "db_path": str(self.db_path),
+            "entries": 0,
+            "expired": 0,
+            "size_bytes": 0,
+        }
+        if not self.enabled or not self.db_path.exists():
+            return info
+        cutoff = time.time() - self.ttl_seconds
+        try:
+            info["size_bytes"] = self.db_path.stat().st_size
+            with closing(self._connect()) as conn:
+                row = conn.execute(
+                    """
+                    SELECT
+                        COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN created_at < ? THEN 1 ELSE 0 END), 0)
+                    FROM api_cache
+                    """,
+                    (cutoff, cutoff),
+                ).fetchone()
+                if row:
+                    info["entries"], info["expired"] = int(row[0]), int(row[1])
+        except (sqlite3.Error, OSError):
+            pass
+        return info
 
     def clear(self) -> int:
         if not self.enabled or not self.db_path.exists():

@@ -8,6 +8,7 @@ from typing import Callable, List, Optional
 
 import httpx
 
+from . import __version__
 from .cache import LocalCache
 from .clients import AcademicAPIClient
 from .matcher import contains_cjk, evaluate_entry, title_similarity, is_entry_preprint, normalize_for_match
@@ -32,10 +33,11 @@ class CitationEngine:
         mailto: Optional[str] = None,
         concurrency: int = 5,
     ):
+        self.concurrency = max(1, concurrency)
         self.api_client = api_client or AcademicAPIClient(
             cache=LocalCache(enabled=use_cache),
             mailto=mailto,
-            concurrency=concurrency,
+            concurrency=self.concurrency,
         )
 
     async def check_entry(
@@ -77,28 +79,47 @@ class CitationEngine:
             anchors.append(query("arxiv(id)", api.lookup_arxiv_id(client, entry.arxiv_id)))
         await asyncio.gather(*anchors)
 
-        def found_match():
+        if (
+            entry.doi
+            and hasattr(api, "lookup_openalex_doi")
+            and not any(c.doi and c.doi.lower() == entry.doi.lower() for c in candidates)
+        ):
+            await query("openalex(doi)", api.lookup_openalex_doi(client, entry.doi))
+
+        lookup_title = entry.title or next((c.title for c in candidates if c.title), "")
+        entry_is_preprint = is_entry_preprint(entry) or (
+            not entry.title and bool(candidates) and all(c.is_preprint for c in candidates)
+        )
+
+        def found_match() -> bool:
+            if not lookup_title:
+                return False
             return any(
-                title_similarity(entry.title, c.title) >= 0.90
-                and (not is_entry_preprint(entry) or (not c.is_preprint and c.venue))
+                title_similarity(lookup_title, c.title) >= 0.90
+                and (not entry_is_preprint or (not c.is_preprint and c.venue))
                 for c in candidates
             )
 
-        if entry.title and not contains_cjk(entry.title) and not found_match():
+        should_search_title = (
+            bool(lookup_title)
+            and not contains_cjk(lookup_title)
+            and (bool(entry.title) or entry_is_preprint)
+        )
+        if should_search_title and not found_match():
             await asyncio.gather(
-                query("openalex", api.search_openalex_title(client, entry.title)),
-                query("crossref", api.search_crossref_title(client, entry.title)),
+                query("openalex", api.search_openalex_title(client, lookup_title)),
+                query("crossref", api.search_crossref_title(client, lookup_title)),
             )
             if not found_match():
                 await asyncio.gather(
-                    query("dblp", api.search_dblp_title(client, entry.title)),
-                    query("arxiv", api.search_arxiv_title(client, entry.title)),
+                    query("dblp", api.search_dblp_title(client, lookup_title)),
+                    query("arxiv", api.search_arxiv_title(client, lookup_title)),
                 )
 
         result = evaluate_entry(index, entry, candidates, sorted(sources_checked))
         result.failed_sources = sorted(failed)
         if result.status == VerificationStatus.SUSPECTED_HALLUCINATION and (
-            failed or not entry.title or contains_cjk(entry.title) or not sources_checked
+            failed or not lookup_title or contains_cjk(lookup_title) or not sources_checked
         ):
             result.status = VerificationStatus.UNVERIFIED
             result.summary = (
@@ -131,7 +152,11 @@ class CitationEngine:
                     break
         pending = {}
 
-        async with httpx.AsyncClient(follow_redirects=True) as client:
+        limits = httpx.Limits(
+            max_connections=max(10, self.concurrency * 3),
+            max_keepalive_connections=max(5, self.concurrency * 2),
+        )
+        async with httpx.AsyncClient(follow_redirects=True, limits=limits) as client:
 
             async def _run_one(idx: int, entry: CitationEntry) -> None:
                 nonlocal completed
@@ -172,7 +197,7 @@ class CitationEngine:
             results=final_results,
             metadata={
                 "generated_at": datetime.now(timezone.utc).isoformat(),
-                "tool": "CiteGuard 1.0.0",
+                "tool": f"CiteGuard {__version__}",
             },
         )
 

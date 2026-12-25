@@ -99,6 +99,21 @@ class TestWebAndEngine(unittest.TestCase):
             self.assertEqual(exp.status_code, 200)
             self.assertIn("Attention Is All You Need", exp.text)
 
+    def test_stream_error_and_payload_limits(self) -> None:
+        client = TestClient(app)
+        oversized = client.post("/api/parse", json={"text": "a" * 500_001})
+        self.assertEqual(oversized.status_code, 422)
+
+        failing_engine = AsyncMock()
+        failing_engine.check_entries.side_effect = RuntimeError("boom")
+        with patch("citeguard.web.app.CitationEngine", return_value=failing_engine):
+            resp = client.post(
+                "/api/verify/stream",
+                json={"text": "10.1038/nature14539", "use_cache": False},
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn('"error"', resp.text)
+
 
 if __name__ == "__main__":
     unittest.main()

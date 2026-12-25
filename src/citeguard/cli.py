@@ -81,6 +81,11 @@ def _render_report_table(report: VerificationReport) -> None:
     console.print(table)
 
 
+def _ensure_parent(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 @click.group()
 @click.version_option(__version__, prog_name="citeguard")
 def main() -> None:
@@ -185,15 +190,17 @@ def check(
     ieee = IEEEOptions(show_event_location, show_event_date, show_issue)
     try:
         if output_bib:
-            output_bib.write_text(export_bibtex(cleaned_entries, normalize_keys), encoding="utf-8")
+            _ensure_parent(output_bib).write_text(
+                export_bibtex(cleaned_entries, normalize_keys), encoding="utf-8"
+            )
             console.print("已导出 BibTeX", output_bib)
         if output_tex:
-            output_tex.write_text(
+            _ensure_parent(output_tex).write_text(
                 export_latex(cleaned_entries, style, normalize_keys, ieee), encoding="utf-8"
             )
             console.print("已导出 LaTeX", output_tex)
         if output_docx:
-            output_docx.write_bytes(export_docx(cleaned_entries, style, font_size, ieee))
+            _ensure_parent(output_docx).write_bytes(export_docx(cleaned_entries, style, font_size, ieee))
             console.print("已导出 Word", output_docx)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -202,7 +209,7 @@ def check(
         export_style = style
         formatted = export_formatted_text(cleaned_entries, style=export_style, ieee=ieee)
         if output_text:
-            output_text.write_text(formatted, encoding="utf-8")
+            _ensure_parent(output_text).write_text(formatted, encoding="utf-8")
             console.print(f"[green]已导出 {export_style.upper()} 参考文献:[/green] {output_text}")
         else:
             console.print(
@@ -210,11 +217,11 @@ def check(
             )
 
     if report_html:
-        report_html.write_text(export_html_report(report), encoding="utf-8")
+        _ensure_parent(report_html).write_text(export_html_report(report), encoding="utf-8")
         console.print(f"[green]已导出 HTML 核查报告:[/green] {report_html}")
 
     if report_json:
-        report_json.write_text(
+        _ensure_parent(report_json).write_text(
             json.dumps(report.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8"
         )
         console.print(f"[green]已导出 JSON 核查报告:[/green] {report_json}")

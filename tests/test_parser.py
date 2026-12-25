@@ -93,6 +93,51 @@ class TestParser(unittest.TestCase):
         self.assertNotIn("school", thesis.extra_fields)
         self.assertNotIn("institution", report.extra_fields)
 
+    def test_parse_bibtex_string_macros_and_no_duplicate_eventlocation(self) -> None:
+        bib = r"""
+        @string{IEEE = "IEEE/CVF"}
+        @string{CVPR = IEEE # " Conference on Computer Vision"}
+        @inproceedings{he2016,
+          title={Deep Residual Learning},
+          author={He, Kaiming},
+          booktitle=CVPR,
+          month=jun,
+          year=2016,
+          eventlocation={Las Vegas, NV}
+        }
+        """
+        entry = parse_bibtex(bib)[0]
+        self.assertEqual(entry.venue, "IEEE/CVF Conference on Computer Vision")
+        self.assertEqual(entry.extra_fields.get("month"), "June")
+        self.assertEqual(entry.event_location, "Las Vegas, NV")
+        self.assertNotIn("eventlocation", entry.extra_fields)
+
+    def test_parse_apa_abbreviations_and_question_titles(self) -> None:
+        text = (
+            "Smith, A. (2020a). Node.js vs. U.S. policy in v2.0. Nature, 12(3), 10-20.\n"
+            "Lee, B. (2021). Can Transformers Reason? Science, 5(1), 1-9.\n"
+        )
+        entries = parse_plaintext_references(text)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0].title, "Node.js vs. U.S. policy in v2.0")
+        self.assertEqual(entries[0].year, "2020")
+        self.assertEqual(entries[0].venue, "Nature")
+        self.assertEqual(entries[1].title, "Can Transformers Reason?")
+        self.assertEqual(entries[1].venue, "Science")
+
+    def test_parse_unnumbered_multiline_paragraphs(self) -> None:
+        text = (
+            "References\n\n"
+            "Smith, A. (2020). Deep Learning\n"
+            "for Computer Vision. Nature, 12(3), 1-10.\n\n"
+            "Jones, B. (2021). Graph Neural\n"
+            "Networks. Science, 5(1), 20-30.\n"
+        )
+        entries = parse_plaintext_references(text)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0].title, "Deep Learning for Computer Vision")
+        self.assertEqual(entries[1].title, "Graph Neural Networks")
+
 
 if __name__ == "__main__":
     unittest.main()

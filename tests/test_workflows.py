@@ -113,6 +113,42 @@ class TestWriting(unittest.TestCase):
             self.assertIn("Nature", Document("refs.docx").paragraphs[0].text)
             self.assertIn(r"\bibitem{old_1}", Path("refs.tex").read_text(encoding="utf-8"))
 
+    def test_cli_creates_parent_dirs_and_fail_on_hallucination(self):
+        runner = CliRunner()
+        with runner.isolated_filesystem():
+            Path("refs.bib").write_text(BIB, encoding="utf-8")
+            res = runner.invoke(
+                main,
+                ["check", "refs.bib", "--offline", "-o", "nested/dir/clean.bib"],
+            )
+            self.assertEqual(res.exit_code, 0, res.output)
+            self.assertTrue(Path("nested/dir/clean.bib").exists())
+
+            fake_api = AsyncMock()
+            fake_api.lookup_crossref_doi.return_value = None
+            fake_api.lookup_openalex_doi.return_value = None
+            fake_api.lookup_arxiv_id.return_value = []
+            for name in ("openalex", "crossref", "dblp", "arxiv"):
+                getattr(fake_api, "search_" + name + "_title").return_value = []
+            with patch(
+                "citeguard.cli.CitationEngine",
+                return_value=CitationEngine(api_client=fake_api),
+            ):
+                Path("fake.bib").write_text(
+                    "@article{x, title={Fabricated Nonexistent Study}, author={Doe, Jane}, year={2025}}",
+                    encoding="utf-8",
+                )
+                fail_res = runner.invoke(main, ["check", "fake.bib", "--fail-on-hallucination"])
+                self.assertEqual(fail_res.exit_code, 2)
+
+            with tempfile.TemporaryDirectory() as cache_dir:
+                cache = LocalCache(Path(cache_dir) / "api_cache.db")
+                cache.set("ns", "k", {"v": 1})
+                with patch("citeguard.cli.LocalCache", return_value=cache):
+                    cleared = runner.invoke(main, ["clear-cache"])
+                    self.assertEqual(cleared.exit_code, 0)
+                    self.assertIn("删除1条记录", "".join(cleared.output.split()))
+
     def test_api(self):
         with TestClient(app) as client:
             self.assertEqual(client.post("/api/parse", json={"text": BIB[:-1]}).status_code, 400)
@@ -174,3 +210,55 @@ class TestEvidence(unittest.IsolatedAsyncioTestCase):
         result = evaluate_entry(1, entry, [cand], ["dblp"])
         self.assertEqual(result.status, "mismatch")
         self.assertEqual(result.cleaned.pages, "11-23")
+
+    async def test_arxiv_id_only_upgrades_to_published(self):
+        api = AsyncMock()
+        api.lookup_arxiv_id.return_value = [
+            CandidateRecord(
+                source="arxiv",
+                title="An Image is Worth 16x16 Words",
+                authors=["Alexey Dosovitskiy", "Lucas Beyer"],
+                year="2020",
+                venue="arXiv preprint arXiv:2010.11929",
+                arxiv_id="2010.11929",
+                is_preprint=True,
+            )
+        ]
+        api.search_openalex_title.return_value = [
+            CandidateRecord(
+                source="openalex",
+                title="An Image is Worth 16x16 Words",
+                authors=["Alexey Dosovitskiy", "Lucas Beyer"],
+                year="2021",
+                venue="International Conference on Learning Representations",
+                entry_type="inproceedings",
+                is_preprint=False,
+            )
+        ]
+        api.search_crossref_title.return_value = []
+        api.search_dblp_title.return_value = []
+        api.search_arxiv_title.return_value = []
+
+        report = await CitationEngine(api_client=api).check_text("arXiv:2010.11929")
+        self.assertEqual(report.summary.preprint_published, 1)
+        res = report.results[0]
+        self.assertEqual(res.cleaned.title, "An Image is Worth 16x16 Words")
+        self.assertEqual(res.cleaned.venue, "International Conference on Learning Representations")
+        self.assertEqual(res.cleaned.year, "2021")
+
+    async def test_crossref_404_falls_back_to_openalex_doi(self):
+        api = AsyncMock()
+        api.lookup_crossref_doi.return_value = None
+        api.lookup_openalex_doi.return_value = CandidateRecord(
+            source="openalex",
+            title="Fallback Paper",
+            authors=["Alice Smith"],
+            year="2022",
+            venue="Open Journal",
+            doi="10.9999/fallback",
+            is_preprint=False,
+        )
+        report = await CitationEngine(api_client=api).check_text("10.9999/fallback")
+        self.assertEqual(report.summary.verified, 1)
+        self.assertEqual(report.results[0].cleaned.title, "Fallback Paper")
+        api.lookup_openalex_doi.assert_awaited_once()
